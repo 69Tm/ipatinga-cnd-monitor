@@ -178,6 +178,9 @@ function buildRowFromEntry(entry, headerRow, headerMap) {
  * Regra: "DPS" + Cód.Mun (7) + Tipo Inscrição (1) + Inscrição Federal (14) + Série DPS (5) + Núm. DPS (15)
  */
 function buildOfficialDpsId({ codMun, tipoInscricao, inscricaoFederal, serie = '1', numero }) {
+  if (String(numero || '').trim().toUpperCase().startsWith('DPS') || !/^\d+$/.test(String(numero || '1').trim())) {
+    throw new Error(`NATIONAL_DPS_ID_INVALID: numero da DPS deve conter apenas dígitos (recebido: '${numero}').`);
+  }
   const cleanMun = String(codMun || '').replace(/\D/g, '');
   if (cleanMun.length !== 7) {
     throw new Error(`NATIONAL_DPS_ID_INVALID: Código do município deve ter exatamente 7 dígitos (recebido: '${codMun}').`);
@@ -200,6 +203,29 @@ function buildOfficialDpsId({ codMun, tipoInscricao, inscricaoFederal, serie = '
     throw new Error(`NATIONAL_DPS_ID_INVALID: Identificador gerado '${id}' não atende ao padrão TSIdDPS (45 caracteres, DPS + 42 dígitos).`);
   }
   return id;
+}
+
+const OFFICIAL_DPS_ID_REGEX = /^DPS([0-9]{7})([0-9]{1})([0-9]{14})([0-9]{5})([0-9]{15})$/;
+
+/**
+ * Faz o parse canônico de um DPS ID oficial de 45 posições (^DPS[0-9]{42}$)
+ * Retorno garante round-trip com buildOfficialDpsId().
+ */
+function parseOfficialDpsId(dpsId) {
+  const raw = String(dpsId || '').trim();
+  const match = OFFICIAL_DPS_ID_REGEX.exec(raw);
+  if (!match) {
+    throw new Error(`NATIONAL_DPS_ID_INVALID: ID '${raw}' não atende ao padrão TSIdDPS (^DPS[0-9]{42}$).`);
+  }
+  const [, codigoMunicipio, tipoInscricao, inscricaoFederal, seriePadded, numeroPadded] = match;
+  return {
+    dpsId: raw,
+    codigoMunicipio,
+    tipoInscricao,
+    inscricaoFederal,
+    serie: String(parseInt(seriePadded, 10)),
+    numero: String(parseInt(numeroPadded, 10))
+  };
 }
 
 function getNationalLedgerTabName(dependencies = {}) {
@@ -249,9 +275,21 @@ function readMappedField(row, headerMap, canonicalKey, defaultValue = '') {
   return (val === undefined || val === null) ? defaultValue : String(val);
 }
 
+async function snapshotNationalLedger(dependencies = {}) {
+  const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
+  const tabName = getNationalLedgerTabName(dependencies);
+  const read = dependencies.readSheetValues || readSheetValues;
+  const rows = await read(spreadsheetId, `${tabName}!A:AA`);
+  return {
+    spreadsheetId,
+    tabName,
+    rows: Array.isArray(rows) ? rows.map(r => Array.isArray(r) ? [...r] : []) : []
+  };
+}
+
 /**
- * Migra explicitamente a aba Ledger NFS-e Nacional (ex: schema histórico 16 colunas + linhas corrompidas)
- * para o schema canônico de 27 colunas, criando backup lógico pré-migração.
+ * Migra/repara explicitamente a aba Ledger NFS-e Nacional para o schema canônico de 27 colunas,
+ * normalizando DPS IDs mal posicionados via parseOfficialDpsId() sem nunca aninhar um DPS ID em outro.
  */
 async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
   const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
@@ -264,7 +302,10 @@ async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
   const rawRows = await read(spreadsheetId, `${tabName}!A:AA`);
 
   if (!rawRows || rawRows.length === 0 || !rawRows[0] || rawRows[0].length === 0) {
-    await update(spreadsheetId, `${tabName}!A1:AA1`, [CANONICAL_NATIONAL_LEDGER_HEADERS]);
+    if (typeof dependencies.onBeforeMigrate === 'function') {
+      await dependencies.onBeforeMigrate([]);
+    }
+    await update(spreadsheetId, `${tabName}!A1:AA1`, [CANONICAL_NATIONAL_LEDGER_HEADERS], 'RAW');
     return {
       migrated: true,
       alreadyCanonical: false,
@@ -275,6 +316,10 @@ async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
   }
 
   const backupRows = rawRows.map(r => Array.isArray(r) ? [...r] : []);
+  if (typeof dependencies.onBeforeMigrate === 'function') {
+    await dependencies.onBeforeMigrate(backupRows);
+  }
+
   const headerRow = rawRows[0];
   const schema = detectLedgerSchema(headerRow);
   if (schema === 'UNRECOGNIZED') {
@@ -305,131 +350,192 @@ async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
   const inscricaoFederal = CONFIG.PRESTADOR.CNPJ_DIGITS || '31302407000105';
   const tipoInscricao = inscricaoFederal.length === 11 ? '1' : '2';
 
-  const migratedEntries = dataRows
-    .filter(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== ''))
-    .map(row => {
-      // Detecta linha de fixture gravada posicionalmente sobre o schema histórico pelo bug anterior
-      // (col 0 = 'homologation', col 1 = 'fixture-...', col 3 = 'DPS...')
-      const col0 = String(row[0] || '').trim().toLowerCase();
-      const col1 = String(row[1] || '').trim();
-      const col3 = String(row[3] || '').trim();
+  const normalizeDpsIdentity = (rawDpsId, rawDpsNum, rawDpsSer, rawRowCells = []) => {
+    let dpsId = String(rawDpsId || '').trim();
+    let dpsNum = String(rawDpsNum || '').trim();
+    let dpsSer = String(rawDpsSer || '1').trim() || '1';
 
-      if ((col0 === 'homologation' || col0 === 'restricted') && col1.startsWith('fixture-')) {
-        const rawStatus = String(row[6] || '').trim();
-        const fixedStatus = VALID_STATUS_SET.has(rawStatus) ? rawStatus : NATIONAL_DPS_STATUS.ISSUED;
-        const dpsNum = String(row[4] || '').trim();
-        const dpsSer = String(row[5] || '901').trim();
-        const dpsIdVal = /^DPS[0-9]{42}$/.test(col3)
-          ? col3
-          : (dpsNum ? buildOfficialDpsId({ codMun, tipoInscricao, inscricaoFederal, serie: dpsSer, numero: dpsNum }) : '');
+    // 1. Se dpsId estiver vazio e dpsNum contiver um DPS ID completo (^DPS[0-9]{42}$)
+    if (!OFFICIAL_DPS_ID_REGEX.test(dpsId) && OFFICIAL_DPS_ID_REGEX.test(dpsNum)) {
+      const parsed = parseOfficialDpsId(dpsNum);
+      dpsId = parsed.dpsId;
+      dpsNum = parsed.numero;
+      dpsSer = parsed.serie;
+    }
 
-        return {
-          environment: 'homologation',
-          request_id: col1,
-          item_index: String(row[2] || '1').trim(),
-          dps_id: dpsIdVal,
-          dps_numero: dpsNum,
-          dps_serie: dpsSer,
-          status: fixedStatus,
-          allocated_at: String(row[7] || '').trim(),
-          submitted_at: String(row[8] || '').trim(),
-          nfse_numero: String(row[9] || '').trim(),
-          nfse_chave: String(row[10] || '').trim(),
-          protocolo: String(row[11] || '').trim(),
-          attempt_count: String(row[12] || '1').trim(),
-          last_attempt_at: String(row[13] || '').trim(),
-          provider_error_codes: String(row[14] || '').trim(),
-          provider_message: String(row[15] || '').trim(),
-          error: String(row[16] || '').trim(),
-          document_model: 'DPS',
-          provider: 'NATIONAL_ISSUER',
-          reference_period: '',
-          competencia_nfse: '',
-          emitted_at: String(row[8] || '').trim(),
-          source_message_id: col1,
-          source_sent_message_id: '',
-          official_pdf_drive_file_id: '',
-          official_pdf_sha256: '',
-          source_type: 'TEST_FIXTURE_ARCHIVED'
-        };
+    // 2. Se dpsId ainda estiver vazio, procurar um DPS ID completo em qualquer célula da linha
+    if (!OFFICIAL_DPS_ID_REGEX.test(dpsId)) {
+      const foundCell = rawRowCells.find(c => OFFICIAL_DPS_ID_REGEX.test(String(c || '').trim()));
+      if (foundCell) {
+        const parsed = parseOfficialDpsId(String(foundCell).trim());
+        dpsId = parsed.dpsId;
+        if (!/^\d+$/.test(dpsNum)) dpsNum = parsed.numero;
+        if (!/^\d+$/.test(dpsSer)) dpsSer = parsed.serie;
       }
+    }
 
-      // Mapeia pelo headerMap sem fallback posicional
-      const requestId = readMappedField(row, headerMap, 'request_id');
-      const itemIndex = readMappedField(row, headerMap, 'item_index', '1') || '1';
-      let environment = readMappedField(row, headerMap, 'environment');
-      let dpsNumero = readMappedField(row, headerMap, 'dps_numero');
-      let dpsSerie = readMappedField(row, headerMap, 'dps_serie', '1') || '1';
-      let dpsId = readMappedField(row, headerMap, 'dps_id');
-      let nfseNumero = readMappedField(row, headerMap, 'nfse_numero');
-      let nfseChave = readMappedField(row, headerMap, 'nfse_chave');
-      let status = readMappedField(row, headerMap, 'status', NATIONAL_DPS_STATUS.ISSUED);
+    // 3. Se dpsId já é válido, garantir que dpsNum e dpsSer sejam puramente numéricos (extraídos do ID se necessário)
+    if (OFFICIAL_DPS_ID_REGEX.test(dpsId)) {
+      const parsed = parseOfficialDpsId(dpsId);
+      if (!/^\d+$/.test(dpsNum)) {
+        dpsNum = parsed.numero;
+      }
+      if (!/^\d+$/.test(dpsSer)) {
+        dpsSer = parsed.serie;
+      }
+      // Caso especial: linha com dps_serie='1' default quando o ID tem serie '901' e dpsNum bate com parsed.numero
+      if (dpsNum === parsed.numero && parsed.serie !== dpsSer && dpsSer === '1') {
+        dpsSer = parsed.serie;
+      }
+    } else if (/^\d+$/.test(dpsNum) && /^\d+$/.test(dpsSer)) {
+      // 4. Somente construir DPS ID se dpsNum for estritamente dígitos (NUNCA se começar com DPS)
+      dpsId = buildOfficialDpsId({
+        codMun,
+        tipoInscricao,
+        inscricaoFederal,
+        serie: dpsSer,
+        numero: dpsNum
+      });
+    }
 
-      // Normaliza registros históricos canônicos 25/26 (request_id = 1a159de45542fc14)
-      if (requestId === '1a159de45542fc14') {
-        environment = 'production';
-        dpsSerie = '1';
-        status = NATIONAL_DPS_STATUS.ISSUED;
-        if (String(itemIndex) === '1') {
-          dpsNumero = '25';
-          nfseNumero = '25';
-          nfseChave = (!nfseChave || /e\+/i.test(nfseChave)) ? '31313071231302407000105000000000002526104378971712' : nfseChave;
-        } else if (String(itemIndex) === '2') {
-          dpsNumero = '26';
-          nfseNumero = '26';
-          nfseChave = (!nfseChave || /e\+/i.test(nfseChave)) ? '31313071231302407000105000000000002626103033607710' : nfseChave;
+    return { dpsId, dpsNum, dpsSer };
+  };
+
+  const migratedEntries = [];
+  for (const row of dataRows) {
+    if (!Array.isArray(row) || row.every(c => String(c || '').trim() === '')) continue;
+
+    // Detecta linha de fixture gravada posicionalmente sobre schema antigo (não canônico)
+    const col0 = String(row[0] || '').trim().toLowerCase();
+    const col1 = String(row[1] || '').trim();
+    if (!isExactCanonicalHeaders(headerRow) && (col0 === 'homologation' || col0 === 'restricted') && col1.startsWith('fixture-')) {
+      const normIds = normalizeDpsIdentity(row[3], row[4], row[5], row);
+      const rawStatus = String(row[6] || '').trim();
+      const fixedStatus = VALID_STATUS_SET.has(rawStatus)
+        ? rawStatus
+        : (String(row[10] || '').trim() ? NATIONAL_DPS_STATUS.ISSUED : NATIONAL_DPS_STATUS.ALLOCATED);
+
+      migratedEntries.push({
+        environment: 'homologation',
+        request_id: col1,
+        item_index: String(row[2] || '1').trim(),
+        dps_id: normIds.dpsId,
+        dps_numero: normIds.dpsNum,
+        dps_serie: normIds.dpsSer,
+        status: fixedStatus,
+        allocated_at: String(row[7] || '').trim(),
+        submitted_at: String(row[8] || '').trim(),
+        nfse_numero: String(row[9] || '').trim(),
+        nfse_chave: String(row[10] || '').trim(),
+        protocolo: String(row[11] || '').trim(),
+        attempt_count: String(row[12] || '1').trim(),
+        last_attempt_at: String(row[13] || '').trim(),
+        provider_error_codes: String(row[14] || '').trim(),
+        provider_message: String(row[15] || '').trim(),
+        error: String(row[16] || '').trim(),
+        document_model: 'DPS',
+        provider: 'NATIONAL_ISSUER',
+        reference_period: '',
+        competencia_nfse: '',
+        emitted_at: String(row[8] || '').trim(),
+        source_message_id: col1,
+        source_sent_message_id: '',
+        official_pdf_drive_file_id: '',
+        official_pdf_sha256: '',
+        source_type: 'TEST_FIXTURE_ARCHIVED'
+      });
+      continue;
+    }
+
+    const requestId = readMappedField(row, headerMap, 'request_id');
+    const itemIndex = readMappedField(row, headerMap, 'item_index', '1') || '1';
+    let environment = readMappedField(row, headerMap, 'environment');
+    let rawDpsNumero = readMappedField(row, headerMap, 'dps_numero');
+    let rawDpsSerie = readMappedField(row, headerMap, 'dps_serie', '1') || '1';
+    let rawDpsId = readMappedField(row, headerMap, 'dps_id');
+    let nfseNumero = readMappedField(row, headerMap, 'nfse_numero');
+    let nfseChave = readMappedField(row, headerMap, 'nfse_chave');
+    let status = readMappedField(row, headerMap, 'status', NATIONAL_DPS_STATUS.ALLOCATED);
+
+    if (requestId === '1a159de45542fc14') {
+      environment = 'production';
+      rawDpsSerie = '1';
+      status = NATIONAL_DPS_STATUS.ISSUED;
+      if (String(itemIndex) === '1') {
+        rawDpsNumero = '25';
+        nfseNumero = '25';
+        nfseChave = (!nfseChave || /e\+/i.test(nfseChave)) ? '31313071231302407000105000000000002526104378971712' : nfseChave;
+      } else if (String(itemIndex) === '2') {
+        rawDpsNumero = '26';
+        nfseNumero = '26';
+        nfseChave = (!nfseChave || /e\+/i.test(nfseChave)) ? '31313071231302407000105000000000002626103033607710' : nfseChave;
+      }
+    }
+
+    if (!environment) {
+      environment = requestId.startsWith('fixture-') ? 'homologation' : 'production';
+    }
+
+    const normIds = normalizeDpsIdentity(rawDpsId, rawDpsNumero, rawDpsSerie, row);
+
+    if (!VALID_STATUS_SET.has(status)) {
+      status = nfseChave ? NATIONAL_DPS_STATUS.ISSUED : NATIONAL_DPS_STATUS.ALLOCATED;
+    }
+
+    // Reconciliação passiva com a SEFIN restrita para fixtures não emitidas (sem inventar dados, sem novo POST)
+    if (
+      environment === 'homologation' &&
+      OFFICIAL_DPS_ID_REGEX.test(normIds.dpsId) &&
+      (status !== NATIONAL_DPS_STATUS.ISSUED || !nfseChave) &&
+      dependencies.provider &&
+      typeof dependencies.provider.headDps === 'function'
+    ) {
+      try {
+        const headRes = await dependencies.provider.headDps({ dpsId: normIds.dpsId, certData: dependencies.certData });
+        if (headRes && headRes.exists && typeof dependencies.provider.getDps === 'function') {
+          const getRes = await dependencies.provider.getDps({ dpsId: normIds.dpsId, certData: dependencies.certData });
+          if (getRes && getRes.status === 'FOUND' && (getRes.chaveAcesso || getRes.nfseNumero)) {
+            nfseChave = getRes.chaveAcesso || nfseChave;
+            nfseNumero = getRes.nfseNumero || nfseNumero;
+            status = NATIONAL_DPS_STATUS.ISSUED;
+          }
         }
+      } catch (reconcileErr) {
+        // Mantém estado não-emitido apropriado se SEFIN não retornar confirmação
       }
+    }
 
-      if (!environment) {
-        environment = requestId.startsWith('fixture-') ? 'homologation' : 'production';
-      }
-
-      if (!dpsId && dpsNumero && /^\d+$/.test(dpsNumero)) {
-        dpsId = buildOfficialDpsId({
-          codMun,
-          tipoInscricao,
-          inscricaoFederal,
-          serie: dpsSerie,
-          numero: dpsNumero
-        });
-      }
-
-      if (!VALID_STATUS_SET.has(status)) {
-        status = nfseChave ? NATIONAL_DPS_STATUS.ISSUED : NATIONAL_DPS_STATUS.ALLOCATED;
-      }
-
-      const emittedAt = readMappedField(row, headerMap, 'emitted_at');
-      return {
-        environment,
-        request_id: requestId,
-        item_index: itemIndex,
-        dps_id: dpsId,
-        dps_numero: dpsNumero,
-        dps_serie: dpsSerie,
-        status,
-        allocated_at: readMappedField(row, headerMap, 'allocated_at') || emittedAt,
-        submitted_at: readMappedField(row, headerMap, 'submitted_at') || emittedAt,
-        nfse_numero: nfseNumero,
-        nfse_chave: nfseChave,
-        protocolo: readMappedField(row, headerMap, 'protocolo'),
-        attempt_count: readMappedField(row, headerMap, 'attempt_count', '1') || '1',
-        last_attempt_at: readMappedField(row, headerMap, 'last_attempt_at') || emittedAt,
-        provider_error_codes: readMappedField(row, headerMap, 'provider_error_codes'),
-        provider_message: readMappedField(row, headerMap, 'provider_message'),
-        error: readMappedField(row, headerMap, 'error'),
-        document_model: readMappedField(row, headerMap, 'document_model', 'DPS') || 'DPS',
-        provider: readMappedField(row, headerMap, 'provider', 'NATIONAL_ISSUER') || 'NATIONAL_ISSUER',
-        reference_period: readMappedField(row, headerMap, 'reference_period'),
-        competencia_nfse: readMappedField(row, headerMap, 'competencia_nfse'),
-        emitted_at: emittedAt,
-        source_message_id: readMappedField(row, headerMap, 'source_message_id') || requestId,
-        source_sent_message_id: readMappedField(row, headerMap, 'source_sent_message_id'),
-        official_pdf_drive_file_id: readMappedField(row, headerMap, 'official_pdf_drive_file_id'),
-        official_pdf_sha256: readMappedField(row, headerMap, 'official_pdf_sha256'),
-        source_type: readMappedField(row, headerMap, 'source_type', 'OFFICIAL') || 'OFFICIAL'
-      };
+    const emittedAt = readMappedField(row, headerMap, 'emitted_at');
+    migratedEntries.push({
+      environment,
+      request_id: requestId,
+      item_index: itemIndex,
+      dps_id: normIds.dpsId,
+      dps_numero: normIds.dpsNum,
+      dps_serie: normIds.dpsSer,
+      status,
+      allocated_at: readMappedField(row, headerMap, 'allocated_at') || emittedAt,
+      submitted_at: readMappedField(row, headerMap, 'submitted_at') || emittedAt,
+      nfse_numero: nfseNumero,
+      nfse_chave: nfseChave,
+      protocolo: readMappedField(row, headerMap, 'protocolo'),
+      attempt_count: readMappedField(row, headerMap, 'attempt_count', '1') || '1',
+      last_attempt_at: readMappedField(row, headerMap, 'last_attempt_at') || emittedAt,
+      provider_error_codes: readMappedField(row, headerMap, 'provider_error_codes'),
+      provider_message: readMappedField(row, headerMap, 'provider_message'),
+      error: readMappedField(row, headerMap, 'error'),
+      document_model: readMappedField(row, headerMap, 'document_model', 'DPS') || 'DPS',
+      provider: readMappedField(row, headerMap, 'provider', 'NATIONAL_ISSUER') || 'NATIONAL_ISSUER',
+      reference_period: readMappedField(row, headerMap, 'reference_period'),
+      competencia_nfse: readMappedField(row, headerMap, 'competencia_nfse'),
+      emitted_at: emittedAt,
+      source_message_id: readMappedField(row, headerMap, 'source_message_id') || requestId,
+      source_sent_message_id: readMappedField(row, headerMap, 'source_sent_message_id'),
+      official_pdf_drive_file_id: readMappedField(row, headerMap, 'official_pdf_drive_file_id'),
+      official_pdf_sha256: readMappedField(row, headerMap, 'official_pdf_sha256'),
+      source_type: readMappedField(row, headerMap, 'source_type', 'OFFICIAL') || 'OFFICIAL'
     });
+  }
 
   const newRows = [
     [...CANONICAL_NATIONAL_LEDGER_HEADERS],
@@ -473,6 +579,7 @@ function verifyCanonicalLedgerIntegrity(rows = []) {
     const itemIdx = readMappedField(row, headerMap, 'item_index').trim();
     const dpsId = readMappedField(row, headerMap, 'dps_id').trim();
     const dpsNum = readMappedField(row, headerMap, 'dps_numero').trim();
+    const dpsSer = readMappedField(row, headerMap, 'dps_serie').trim();
     const nfseNum = readMappedField(row, headerMap, 'nfse_numero').trim();
     const nfseChave = readMappedField(row, headerMap, 'nfse_chave').trim();
     const status = readMappedField(row, headerMap, 'status').trim();
@@ -494,11 +601,15 @@ function verifyCanonicalLedgerIntegrity(rows = []) {
         status === NATIONAL_DPS_STATUS.ISSUED;
     }
 
-    if (env === 'homologation' || reqId.startsWith('fixture-')) {
-      const validEnv = env === 'homologation';
-      const validDpsId = /^DPS[0-9]{42}$/.test(dpsId);
+    const validDpsIdFormat = dpsId === '' || OFFICIAL_DPS_ID_REGEX.test(dpsId);
+    const validDpsNumFormat = dpsNum === '' || (/^\d+$/.test(dpsNum) && !dpsNum.toUpperCase().startsWith('DPS'));
+    const validDpsSerFormat = dpsSer === '' || /^\d+$/.test(dpsSer);
+
+    if (env === 'homologation' || reqId.startsWith('fixture-') || !validDpsNumFormat || !validDpsIdFormat) {
+      const validEnv = env === 'homologation' || env === 'production';
+      const validHomologDpsId = env === 'homologation' ? OFFICIAL_DPS_ID_REGEX.test(dpsId) : validDpsIdFormat;
       const validStatus = VALID_STATUS_SET.has(status);
-      if (!validEnv || !validDpsId || !validStatus) {
+      if (!validEnv || !validHomologDpsId || !validDpsNumFormat || !validDpsSerFormat || !validStatus) {
         malformedHomologationRows++;
       }
     }
@@ -901,8 +1012,10 @@ module.exports = {
   buildCanonicalRowFromEntry,
   buildRowFromEntry,
   buildOfficialDpsId,
+  parseOfficialDpsId,
   getNationalLedgerTabName,
   ensureNationalLedgerSheet,
+  snapshotNationalLedger,
   migrateNationalLedgerToCanonicalSchema,
   verifyCanonicalLedgerIntegrity,
   loadNationalLedger,

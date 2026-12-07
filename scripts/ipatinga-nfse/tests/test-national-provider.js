@@ -24,6 +24,7 @@ const {
   CANONICAL_NATIONAL_LEDGER_TAB,
   CANONICAL_NATIONAL_LEDGER_HEADERS,
   buildOfficialDpsId,
+  parseOfficialDpsId,
   getNationalLedgerTabName,
   ensureNationalLedgerSheet,
   migrateNationalLedgerToCanonicalSchema,
@@ -624,6 +625,96 @@ async function run() {
   assert.strictEqual(loadedMigrated[2].request_id, 'fixture-restricted-exactly-once-mvo7fdsg');
   assert.strictEqual(loadedMigrated[2].status, 'ISSUED');
 
+  // 1.3b Parse canônico de DPS ID (round-trip) e proteção contra aninhamento
+  const sampleFullDpsId = 'DPS313130723130240700010500901000000000000001';
+  const parsedDps = parseOfficialDpsId(sampleFullDpsId);
+  assert.strictEqual(parsedDps.codigoMunicipio, '3131307');
+  assert.strictEqual(parsedDps.tipoInscricao, '2');
+  assert.strictEqual(parsedDps.inscricaoFederal, '31302407000105');
+  assert.strictEqual(parsedDps.serie, '901');
+  assert.strictEqual(parsedDps.numero, '1');
+  const roundTrippedDpsId = buildOfficialDpsId({
+    codMun: parsedDps.codigoMunicipio,
+    tipoInscricao: parsedDps.tipoInscricao,
+    inscricaoFederal: parsedDps.inscricaoFederal,
+    serie: parsedDps.serie,
+    numero: parsedDps.numero
+  });
+  assert.strictEqual(roundTrippedDpsId, sampleFullDpsId, 'Round-trip parseOfficialDpsId -> buildOfficialDpsId deve ser idêntico');
+
+  assert.throws(() => buildOfficialDpsId({
+    codMun: '3131307',
+    tipoInscricao: '2',
+    inscricaoFederal: '31302407000105',
+    serie: '1',
+    numero: sampleFullDpsId
+  }), /NATIONAL_DPS_ID_INVALID/, 'Nunca deve aninhar um DPS ID dentro de outro DPS ID');
+
+  // 1.3c Reparo genérico em aba já com 27 colunas onde dps_id='' e dps_numero='DPS...'
+  let corruptedCanonical27Sheet = [
+    [...CANONICAL_NATIONAL_LEDGER_HEADERS],
+    [
+      'production', '1a159de45542fc14', '1',
+      'DPS313130723130240700010500001000000000000025', '25', '1', 'ISSUED',
+      '2026-10-21T10:00:00Z', '2026-10-21T10:05:00Z',
+      '25', '31313071231302407000105000000000002526104378971712'
+    ],
+    [
+      'production', '1a159de45542fc14', '2',
+      'DPS313130723130240700010500001000000000000026', '26', '1', 'ISSUED',
+      '2026-10-21T10:00:00Z', '2026-10-21T10:05:00Z',
+      '26', '31313071231302407000105000000000002626103033607710'
+    ],
+    [
+      'homologation', 'fixture-restricted-exactly-once-mvo7fdsg', '1',
+      '', sampleFullDpsId, '1', 'ALLOCATED',
+      '2026-10-25T19:00:00Z', ''
+    ]
+  ];
+
+  // Integridade canônica deve REJEITAR dps_numero começando com 'DPS' antes do reparo
+  const preRepairIntegrity = verifyCanonicalLedgerIntegrity(corruptedCanonical27Sheet);
+  assert.ok(preRepairIntegrity.MALFORMED_HOMOLOGATION_ROWS > 0, 'Integridade deve detectar dps_numero=DPS...');
+
+  const repair27Result = await migrateNationalLedgerToCanonicalSchema({
+    spreadsheetId: 'repair-27-sheet',
+    createSheetIfNotExists: async () => true,
+    readSheetValues: async () => corruptedCanonical27Sheet,
+    updateSheetValues: async (_id, _range, rows) => {
+      corruptedCanonical27Sheet = rows;
+      return { updatedRows: rows.length };
+    },
+    provider: {
+      headDps: async () => ({ exists: false }),
+      getDps: async () => ({ status: 'NOT_FOUND' })
+    }
+  });
+
+  assert.strictEqual(repair27Result.migrated, true);
+  assert.strictEqual(repair27Result.integrity.MALFORMED_HOMOLOGATION_ROWS, 0);
+  const repairedLoaded = await loadNationalLedger({
+    spreadsheetId: 'repair-27-sheet',
+    readSheetValues: async () => corruptedCanonical27Sheet
+  });
+  assert.strictEqual(repairedLoaded[2].dps_id, sampleFullDpsId);
+  assert.strictEqual(repairedLoaded[2].dps_numero, '1');
+  assert.strictEqual(repairedLoaded[2].dps_serie, '901');
+  assert.strictEqual(repairedLoaded[2].status, 'ALLOCATED', 'Sem prova SEFIN, não deve inventar ISSUED nem chave');
+
+  // 1.6 Validação estática de que TODOS os workflows de write fiscal usam concurrency group nfse-production-mutation
+  const repoRoot = path.resolve(__dirname, '..', '..', '..');
+  const writerWorkflows = [
+    '.github/workflows/ipatinga-nfse.yml',
+    '.github/workflows/ipatinga-nfse-recovery.yml',
+    '.github/workflows/national-restricted-live-validation.yml'
+  ];
+  for (const relWf of writerWorkflows) {
+    const wfContent = fs.readFileSync(path.join(repoRoot, relWf), 'utf-8');
+    assert.ok(/group:\s*nfse-production-mutation/.test(wfContent), `${relWf} deve usar concurrency group nfse-production-mutation`);
+    assert.ok(/cancel-in-progress:\s*false/.test(wfContent), `${relWf} deve usar cancel-in-progress: false`);
+  }
+  console.log('   ✓ CROSS_RUNNER_SERIALIZATION=PASS (todos workflows de escrita usam nfse-production-mutation)');
+
   // 1.4 Sequência em produção: próxima alocação DEVE ser >= 27 e NUNCA DPS 1
   const nextProd = allocateNextDpsNumber(loadedMigrated, 'production', '1');
   assert.strictEqual(nextProd.dpsNumero, '27', 'Próxima DPS em produção deve iniciar após 26 (mínimo 27)');
@@ -676,31 +767,31 @@ async function run() {
   // =========================================================================
   console.log('Testing GATE 3: Simples Nacional Rates (pTotTribSN) PGDAS-D Real & Fail-Closed...');
 
-  // 3.1 Busca canônica por competência com evidência documental real (Gmail 1a08c8aa1ed3f23f)
+  // 3.1 Busca canônica por competência com evidência documental real (Anexo III, 2ª faixa, Alíquota Nominal 11.20%)
   const rate06 = resolveSimplesNacionalRate({ competencia: '06/2026' });
-  assert.strictEqual(rate06.pTotTribSN, '7.20');
+  assert.strictEqual(rate06.pTotTribSN, '11.20');
+  assert.strictEqual(rate06.aliquota_nominal, '11.20');
+  assert.strictEqual(rate06.anexo, 'III');
+  assert.strictEqual(rate06.faixa, 2);
   assert.strictEqual(rate06.source_type, 'GMAIL_PGDAS_D_EXTRATO');
   assert.ok(rate06.source_document_id.includes('EXTRATO 06.2026.pdf'));
+  assert.notStrictEqual(rate06.pTotTribSN, '7.20', 'DAS/RPA efetiva não deve determinar pTotTribSN');
 
   const rate07 = resolveSimplesNacionalRate({ competencia: '07/2026' });
-  assert.strictEqual(rate07.pTotTribSN, '7.57');
+  assert.strictEqual(rate07.pTotTribSN, '11.20');
+  assert.notStrictEqual(rate07.pTotTribSN, '7.57', 'DAS/RPA efetiva não deve determinar pTotTribSN');
 
   const rate08 = resolveSimplesNacionalRate({ competencia: '08/2026' });
-  assert.strictEqual(rate08.pTotTribSN, '7.53');
+  assert.strictEqual(rate08.pTotTribSN, '11.20');
+  assert.notStrictEqual(rate08.pTotTribSN, '7.53', 'DAS/RPA efetiva não deve determinar pTotTribSN');
   assert.ok(rate08.source_document_id.includes('EXTRATO 08.2026.pdf'));
 
-  // 3.2 Meses sem PGDAS-D documentado (09/2026, 10/2026, 01/2020) falham fechado
-  assert.throws(() => {
-    resolveSimplesNacionalRate({ competencia: '09/2026' });
-  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
-
-  assert.throws(() => {
-    resolveSimplesNacionalRate({ competencia: '2026-10-01' });
-  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
-
-  assert.throws(() => {
-    resolveSimplesNacionalRate({ competencia: '01/2020' });
-  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
+  // 3.2 Meses sem PGDAS-D documentado (09/2026, 10/2026, 11/2026, 12/2026, 01/2020) falham fechado
+  for (const missingComp of ['09/2026', '2026-10-01', '11/2026', '12/2026', '01/2020']) {
+    assert.throws(() => {
+      resolveSimplesNacionalRate({ competencia: missingComp });
+    }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
+  }
 
   // 3.3 Fail-Closed no buildNationalDpsXml: ausência de pTotTribSN lança erro imediato
   assert.throws(() => {
@@ -720,12 +811,12 @@ async function run() {
     valores: {
       valorServicos: 100,
       aliquotaIss: 5.00,
-      pTotTribSN: '7.53'
+      pTotTribSN: '11.20'
     }
   });
   assert.ok(dpsWithBoth.xml.includes('<pAliq>5.00</pAliq>'));
-  assert.ok(dpsWithBoth.xml.includes('<pTotTribSN>7.53</pTotTribSN>'));
-  console.log('   ✓ GATE 3 PASS: pTotTribSN PGDAS-D real (7.20/7.57/7.53), fail-closed 09/10-2026 e separação estrita validados');
+  assert.ok(dpsWithBoth.xml.includes('<pTotTribSN>11.20</pTotTribSN>'));
+  console.log('   ✓ GATE 3 PASS: pTotTribSN nominal (11.20% Anexo III), fail-closed 09-12/2026 e separação estrita validados');
 
   // =========================================================================
   // 14. GATE 2 — EXACTLY-ONCE REAL & RECONCILIAÇÃO DE TIMEOUT (SEM RPS)

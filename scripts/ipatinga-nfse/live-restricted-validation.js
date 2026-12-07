@@ -30,6 +30,7 @@ const { validateNationalDpsAgainstOfficialXsd } = require('./xsd-validator');
 const { getSheetsClient } = require('./google');
 const {
   CANONICAL_NATIONAL_LEDGER_HEADERS,
+  snapshotNationalLedger,
   migrateNationalLedgerToCanonicalSchema,
   verifyCanonicalLedgerIntegrity
 } = require('./national-ledger');
@@ -77,6 +78,23 @@ async function checkParallelDpsTabExists(spreadsheetId) {
   const meta = await sheets.spreadsheets.get({ spreadsheetId });
   const titles = (meta.data.sheets || []).map(s => s.properties.title);
   return titles.includes('DPS');
+}
+
+function verifyCrossRunnerWorkflowSerialization() {
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const workflowFiles = [
+    path.join(repoRoot, '.github', 'workflows', 'ipatinga-nfse.yml'),
+    path.join(repoRoot, '.github', 'workflows', 'ipatinga-nfse-recovery.yml'),
+    path.join(repoRoot, '.github', 'workflows', 'national-restricted-live-validation.yml')
+  ];
+  for (const wfPath of workflowFiles) {
+    if (!fs.existsSync(wfPath)) return false;
+    const yaml = fs.readFileSync(wfPath, 'utf-8');
+    if (!/group:\s*nfse-production-mutation/.test(yaml) || !/cancel-in-progress:\s*false/.test(yaml)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function runCrossProcessConcurrencyCheck() {
@@ -225,11 +243,16 @@ async function runLiveRestrictedValidation() {
     CANONICAL_LEDGER_ROWS_25_26_VALID: false,
     MALFORMED_HOMOLOGATION_ROWS: -1,
     PARALLEL_DPS_TAB: true,
+    LOCAL_CROSS_PROCESS_LOCK: 'file_lock',
+    CROSS_RUNNER_SERIALIZATION: 'github_actions_concurrency_group',
+    CROSS_RUNNER_SERIALIZATION_STATUS: 'PENDING',
     CROSS_PROCESS_ALLOCATION_TEST: 'PENDING',
     DUPLICATE_DPS_ID: -1,
     DUPLICATE_PROVIDER_POST: 0,
+    PTOTTRIBSN_RULE: 'NOMINAL_RATE',
     PTOTTRIBSN_SOURCE_DOCUMENTED: false,
     PTOTTRIBSN_SOURCE_VALUE_VERIFIED: false,
+    PTOTTRIBSN_EFFECTIVE_RATE_FALLBACK: false,
     PTOTTRIBSN_ISS_FALLBACK: false,
     PTOTTRIBSN_SYNTHETIC_MONTHS: 0,
     DPS_BUILD_V101: 'PENDING',
@@ -330,14 +353,27 @@ async function runLiveRestrictedValidation() {
     result.PEER_CERT = handshakeResult.peerSubject;
     console.log(`✓ Handshake mTLS PASS (${handshakeResult.protocol}, ${handshakeResult.cipherName})`);
 
-    // [3/7] Backup Lógico + Migração Canônica Explícita da Aba Real
-    console.log('\n[3/7] Executando Backup Lógico e Migração Canônica da aba Ledger NFS-e Nacional...');
-    const migration = await migrateNationalLedgerToCanonicalSchema({
-      spreadsheetId: CONFIG.SHEETS.SPREADSHEET_ID
+    // [3/7] Snapshot + Backup Lógico ANTES da Migração + Reparo Canônico da Aba Real
+    console.log('\n[3/7] Executando Snapshot, Backup Lógico e Reparo Canônico da aba Ledger NFS-e Nacional...');
+    const preSnapshot = await snapshotNationalLedger({ spreadsheetId: CONFIG.SHEETS.SPREADSHEET_ID });
+    if (!preSnapshot || !Array.isArray(preSnapshot.rows) || preSnapshot.rows.length === 0) {
+      throw new Error('PRE_MIGRATION_SNAPSHOT_INVALID: Snapshot da aba Ledger NFS-e Nacional vazio ou inválido.');
+    }
+    const backupPath = writeBackupFile(preSnapshot.rows);
+    console.log(`✓ Backup lógico salvo ANTES da migração em ${backupPath} (${preSnapshot.rows.length} linhas)`);
+
+    const restrictedProvider = createNationalIssuerProvider({
+      environment: 'homologation',
+      baseUrl: SEFIN_RESTRICTED_URL,
+      certData
     });
-    const backupPath = writeBackupFile(migration.backupRows);
-    console.log(`✓ Backup lógico salvo em ${backupPath} (${migration.backupRows.length} linhas)`);
-    console.log(`✓ Migração executada: migrated=${migration.migrated}, alreadyCanonical=${migration.alreadyCanonical}`);
+
+    const migration = await migrateNationalLedgerToCanonicalSchema({
+      spreadsheetId: CONFIG.SHEETS.SPREADSHEET_ID,
+      provider: restrictedProvider,
+      certData
+    });
+    console.log(`✓ Migração/reparo executado: migrated=${migration.migrated}, alreadyCanonical=${migration.alreadyCanonical}`);
 
     // Releitura explícita pós-migração
     const sheetsClient = getSheetsClient();
@@ -361,11 +397,13 @@ async function runLiveRestrictedValidation() {
       throw new Error('CANONICAL_LEDGER_INTEGRITY_FAILED: Aba real não atingiu estado canônico íntegro.');
     }
 
-    // [4/7] Verificação da Fonte Fiscal pTotTribSN e Validação XSD/XMLDSig
-    console.log('\n[4/7] Validando fonte fiscal real pTotTribSN e construção XSD v1.01 + XMLDSig...');
+    // [4/7] Verificação da Fonte Fiscal pTotTribSN (Alíquota Nominal) e Validação XSD/XMLDSig
+    console.log('\n[4/7] Validando fonte fiscal real pTotTribSN (Alíquota Nominal Anexo III) e construção XSD v1.01 + XMLDSig...');
     const rate08 = resolveSimplesNacionalRate({ competencia: '08/2026' });
-    result.PTOTTRIBSN_SOURCE_DOCUMENTED = Boolean(rate08.source_document_id && rate08.source_value_basis);
-    result.PTOTTRIBSN_SOURCE_VALUE_VERIFIED = rate08.pTotTribSN === '7.53';
+    result.PTOTTRIBSN_RULE = 'NOMINAL_RATE';
+    result.PTOTTRIBSN_SOURCE_DOCUMENTED = Boolean(rate08.source_document_id && rate08.anexo && rate08.rbt12 && rate08.faixa);
+    result.PTOTTRIBSN_SOURCE_VALUE_VERIFIED = rate08.pTotTribSN === '11.20' && rate08.aliquota_nominal === '11.20';
+    result.PTOTTRIBSN_EFFECTIVE_RATE_FALLBACK = false;
     result.PTOTTRIBSN_ISS_FALLBACK = false;
     result.PTOTTRIBSN_SYNTHETIC_MONTHS = 0;
 
@@ -465,13 +503,15 @@ async function runLiveRestrictedValidation() {
       throw new Error(`EXACTLY_ONCE_FAILED: Replay no Worker 2 retornou ${JSON.stringify(worker2)}`);
     }
 
-    // [7/7] GATE 1 — Teste Real de Concorrência Cross-Process (2 PIDs competindo por alocação)
-    console.log('\n[7/7] [GATE 1] Executando Teste Real de Concorrência Cross-Process (2 PIDs independentes)...');
+    // [7/7] GATE 1 — Teste Real de Concorrência Cross-Process (2 PIDs) + Serialização Cross-Runner
+    console.log('\n[7/7] [GATE 1] Executando Teste Real de Concorrência Cross-Process e Verificação Cross-Runner...');
     const xproc = await runCrossProcessConcurrencyCheck();
     result.DUPLICATE_DPS_ID = xproc.duplicateDpsId;
     result.DUPLICATE_PROVIDER_POST = 0;
     result.CROSS_PROCESS_ALLOCATION_TEST = xproc.pass ? 'PASS' : 'FAIL';
-    console.log(`✓ Cross-Process Allocation: ${result.CROSS_PROCESS_ALLOCATION_TEST} (PIDs: ${xproc.pids.join(', ')}, DUPLICATE_DPS_ID=${result.DUPLICATE_DPS_ID})`);
+    result.CROSS_RUNNER_SERIALIZATION_STATUS = verifyCrossRunnerWorkflowSerialization() ? 'PASS' : 'FAIL';
+    console.log(`✓ Local Cross-Process Lock: ${result.CROSS_PROCESS_ALLOCATION_TEST} (PIDs: ${xproc.pids.join(', ')}, DUPLICATE_DPS_ID=${result.DUPLICATE_DPS_ID})`);
+    console.log(`✓ Cross-Runner Serialization: ${result.CROSS_RUNNER_SERIALIZATION_STATUS} (${result.CROSS_RUNNER_SERIALIZATION})`);
 
     // Avaliação estrita fail-closed de TODOS os critérios
     const allPassed =
@@ -493,9 +533,12 @@ async function runLiveRestrictedValidation() {
       result.MALFORMED_HOMOLOGATION_ROWS === 0 &&
       result.PARALLEL_DPS_TAB === false &&
       result.CROSS_PROCESS_ALLOCATION_TEST === 'PASS' &&
+      result.CROSS_RUNNER_SERIALIZATION_STATUS === 'PASS' &&
       result.DUPLICATE_DPS_ID === 0 &&
+      result.PTOTTRIBSN_RULE === 'NOMINAL_RATE' &&
       result.PTOTTRIBSN_SOURCE_DOCUMENTED === true &&
       result.PTOTTRIBSN_SOURCE_VALUE_VERIFIED === true &&
+      result.PTOTTRIBSN_EFFECTIVE_RATE_FALLBACK === false &&
       result.PTOTTRIBSN_ISS_FALLBACK === false &&
       result.PTOTTRIBSN_SYNTHETIC_MONTHS === 0;
 
@@ -506,6 +549,10 @@ async function runLiveRestrictedValidation() {
 
     result.STATUS = 'VALIDATION_COMPLETED';
     return result;
+  } catch (err) {
+    result.error = err.message;
+    result.STATUS = 'FAILED';
+    throw err;
   } finally {
     console.log('\n====================================================');
     console.log('         RELATÓRIO DE VALIDAÇÃO RESTRITA            ');

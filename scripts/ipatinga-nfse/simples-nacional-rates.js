@@ -6,13 +6,13 @@ const path = require('path');
 /**
  * Fonte Fiscal Canônica de Alíquotas do Simples Nacional (PGDAS-D) — DEXMED
  *
- * Regras:
- * - pTotTribSN representa o percentual aproximado do TOTAL dos tributos do Simples Nacional
- *   para fins da Lei da Transparência (Lei 12.741/2012, Decreto 8.264/2014 e layout DPS v1.01 regra E0712).
- * - aliquotaIss e pTotTribSN são grandezas fiscais distintas e NUNCA devem ter fallback mútuo.
+ * Regras Oficiais (FAQ NFS-e Nacional Assunto 20.5):
+ * - pTotTribSN deve receber a ALÍQUOTA NOMINAL da faixa de enquadramento vigente no Simples Nacional,
+ *   e NUNCA a alíquota efetiva (DAS / RPA) nem a parcela isolada de ISS.
  * - As taxas são carregadas de artefato contábil versionado (data/simples-nacional-rates.json)
- *   ou de input JSON externo validado (NFE_SIMPLES_NACIONAL_RATES_JSON), exigindo evidência documental
- *   (source_type, source_document_id, source_period, source_value_basis, validated_at).
+ *   ou de input JSON externo validado (NFE_SIMPLES_NACIONAL_RATES_JSON), exigindo evidência documental:
+ *   competencia, anexo, rbt12, faixa, aliquota_nominal, pTotTribSN, source_type, source_document_id,
+ *   source_period, validated_at.
  * - Proibido preencher meses futuros ou não apurados por cópia do mês anterior.
  * - Se a competência não possuir apuração documentalmente comprovada, o motor opera FAIL-CLOSED
  *   lançando NATIONAL_PTOTTRIBSN_SOURCE_MISSING.
@@ -22,11 +22,14 @@ const RATES_FILE_PATH = path.join(__dirname, 'data', 'simples-nacional-rates.jso
 
 const REQUIRED_EVIDENCE_FIELDS = Object.freeze([
   'competencia',
+  'anexo',
+  'rbt12',
+  'faixa',
+  'aliquota_nominal',
   'pTotTribSN',
   'source_type',
   'source_document_id',
   'source_period',
-  'source_value_basis',
   'validated_at'
 ]);
 
@@ -41,19 +44,26 @@ function validateRateEvidenceRecord(record, expectedKey) {
     }
   }
   const num = Number(record.pTotTribSN);
+  const nominalNum = Number(record.aliquota_nominal);
   if (isNaN(num) || num <= 0 || num > 100) {
     throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: pTotTribSN inválido ('${record.pTotTribSN}') para '${expectedKey}'.`);
   }
+  if (isNaN(nominalNum) || num.toFixed(2) !== nominalNum.toFixed(2)) {
+    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: pTotTribSN (${record.pTotTribSN}) deve corresponder exatamente à aliquota_nominal (${record.aliquota_nominal}) para '${expectedKey}'.`);
+  }
   if (String(record.source_type).trim() === 'PGDAS-D_EXTRATO_DEF') {
-    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Fonte legada não documentada 'PGDAS-D_EXTRATO_DEF' é proibida.`);
+    throw new Error('NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Fonte legada não documentada PGDAS-D_EXTRATO_DEF é proibida.');
   }
   return {
     competencia: String(record.competencia).trim(),
+    anexo: String(record.anexo).trim(),
+    rbt12: String(record.rbt12).trim(),
+    faixa: Number(record.faixa),
+    aliquota_nominal: nominalNum.toFixed(2),
     pTotTribSN: num.toFixed(2),
     source_type: String(record.source_type).trim(),
     source_document_id: String(record.source_document_id).trim(),
     source_period: String(record.source_period).trim(),
-    source_value_basis: String(record.source_value_basis).trim(),
     validated_at: String(record.validated_at).trim()
   };
 }
@@ -81,10 +91,6 @@ function loadCanonicalSimplesNacionalRates(options = {}) {
   return validated;
 }
 
-/**
- * Normaliza qualquer formato de competência para 'AAAA-MM'
- * Suporta 'MM/AAAA' (ex: '08/2026'), 'AAAA-MM-DD' (ex: '2026-08-01') e 'AAAA-MM' (ex: '2026-08')
- */
 function normalizeCompetenciaKey(competencia) {
   if (!competencia) return null;
   const compStr = String(competencia).trim();
@@ -101,9 +107,6 @@ function normalizeCompetenciaKey(competencia) {
   return null;
 }
 
-/**
- * Obtém o registro canônico da alíquota do Simples Nacional para uma competência
- */
 function getSimplesNacionalRate(competencia, options = {}) {
   const key = normalizeCompetenciaKey(competencia);
   if (!key) return null;
@@ -112,24 +115,23 @@ function getSimplesNacionalRate(competencia, options = {}) {
   return record ? { ...record } : null;
 }
 
-/**
- * Resolve a alíquota fiscal com validação estrita (Fail-Closed)
- * Se não encontrada ou sem evidência documental, lança NATIONAL_PTOTTRIBSN_SOURCE_MISSING
- */
 function resolveSimplesNacionalRate({ competencia, customRate, customEvidence, envJson, filePath } = {}) {
   const normKey = normalizeCompetenciaKey(competencia);
 
   if (customRate !== undefined && customRate !== null && customRate !== '') {
-    if (!customEvidence || !customEvidence.source_document_id || !customEvidence.source_value_basis) {
-      throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Taxa customizada para '${competencia}' exige evidência documental explícita (source_document_id e source_value_basis).`);
+    if (!customEvidence || !customEvidence.source_document_id || !customEvidence.anexo || !customEvidence.rbt12 || !customEvidence.faixa) {
+      throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Taxa customizada para '${competencia}' exige evidência documental explícita (source_document_id, anexo, rbt12, faixa).`);
     }
     return validateRateEvidenceRecord({
       competencia: normKey || String(competencia || ''),
+      anexo: customEvidence.anexo,
+      rbt12: customEvidence.rbt12,
+      faixa: customEvidence.faixa,
+      aliquota_nominal: customRate,
       pTotTribSN: customRate,
       source_type: customEvidence.source_type || 'VERIFIED_ACCOUNTING_INPUT',
       source_document_id: customEvidence.source_document_id,
       source_period: customEvidence.source_period || String(competencia || ''),
-      source_value_basis: customEvidence.source_value_basis,
       validated_at: customEvidence.validated_at || new Date().toISOString()
     }, normKey || String(competencia || ''));
   }
@@ -142,7 +144,7 @@ function resolveSimplesNacionalRate({ competencia, customRate, customEvidence, e
     }
   }
 
-  throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Alíquota total de tributos do Simples Nacional (pTotTribSN) não possui fonte fiscal documentada para a competência '${competencia}'. Proibido emissão sem apuração PGDAS-D validada ou cópia de mês anterior.`);
+  throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Alíquota nominal do Simples Nacional (pTotTribSN) não possui fonte fiscal documentada para a competência '${competencia}'. Proibido emissão sem apuração PGDAS-D validada ou cópia de mês anterior.`);
 }
 
 module.exports = {

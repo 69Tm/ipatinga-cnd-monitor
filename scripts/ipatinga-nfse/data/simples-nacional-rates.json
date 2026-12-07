@@ -1,35 +1,45 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "taxpayer_cnpj": "31302407000105",
   "tax_regime": "SIMPLES_NACIONAL_ME_EPP",
-  "legal_basis": "Lei 12.741/2012, Decreto 8.264/2014 Art. 2 §1 e XSD DPS v1.01 (pTotTribSN: percentual aproximado do total dos tributos do Simples Nacional)",
+  "ptottribsn_rule": "NOMINAL_RATE",
+  "legal_basis": "FAQ Oficial NFS-e Nacional Assunto 20.5 (aliquota nominal da faixa de enquadramento vigente no Simples Nacional; nunca aliquota efetiva DAS/RPA), Lei 12.741/2012, Decreto 8.264/2014",
   "rates": {
     "2026-06": {
       "competencia": "2026-06",
-      "pTotTribSN": "7.20",
+      "anexo": "III",
+      "rbt12": "234255.81",
+      "faixa": 2,
+      "aliquota_nominal": "11.20",
+      "pTotTribSN": "11.20",
       "source_type": "GMAIL_PGDAS_D_EXTRATO",
       "source_document_id": "gmail:1a08c8aa1ed3f23f:EXTRATO 06.2026.pdf",
       "source_period": "06/2026",
-      "source_value_basis": "DAS Total / RPA = 3280.00 / 45527.93 = 7.2044% (ISS componente 1049.60 / 45527.93 = 2.3054% nao usado para pTotTribSN)",
-      "validated_at": "2026-12-07T09:30:00Z"
+      "validated_at": "2026-12-07T11:21:00Z"
     },
     "2026-07": {
       "competencia": "2026-07",
-      "pTotTribSN": "7.57",
+      "anexo": "III",
+      "rbt12": "257920.42",
+      "faixa": 2,
+      "aliquota_nominal": "11.20",
+      "pTotTribSN": "11.20",
       "source_type": "GMAIL_PGDAS_D_EXTRATO",
       "source_document_id": "gmail:1a08c8aa1ed3f23f:EXTRATO 07.2026.pdf",
       "source_period": "07/2026",
-      "source_value_basis": "DAS Total / RPA = 1154.19 / 15245.00 = 7.5709% (ISS componente 369.34 / 15245.00 = 2.4227% nao usado para pTotTribSN)",
-      "validated_at": "2026-12-07T09:30:00Z"
+      "validated_at": "2026-12-07T11:21:00Z"
     },
     "2026-08": {
       "competencia": "2026-08",
-      "pTotTribSN": "7.53",
+      "anexo": "III",
+      "rbt12": "255055.42",
+      "faixa": 2,
+      "aliquota_nominal": "11.20",
+      "pTotTribSN": "11.20",
       "source_type": "GMAIL_PGDAS_D_EXTRATO",
       "source_document_id": "gmail:1a08c8aa1ed3f23f:EXTRATO 08.2026.pdf",
       "source_period": "08/2026",
-      "source_value_basis": "DAS Total / RPA = 2264.35 / 30070.40 = 7.5302% (ISS componente 724.60 / 30070.40 = 2.4097% nao usado para pTotTribSN)",
-      "validated_at": "2026-12-07T09:30:00Z"
+      "validated_at": "2026-12-07T11:21:00Z"
     }
   }
 }
