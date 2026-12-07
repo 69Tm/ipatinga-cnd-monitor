@@ -9,7 +9,7 @@ on:
       - '.github/workflows/national-restricted-live-validation.yml'
 
 concurrency:
-  group: nfse-national-restricted-validation
+  group: nfse-production-mutation
   cancel-in-progress: false
 
 jobs:

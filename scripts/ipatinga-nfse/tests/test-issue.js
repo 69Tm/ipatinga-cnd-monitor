@@ -363,7 +363,7 @@ async function run() {
     readSheetValues: mockSheetReader({
       demandas: [
         ['Message ID', 'Período', 'Notas solicitadas', 'Valores', 'Descrição obrigatória', 'Status', 'NFS-e resultantes'],
-        ['new-current-request', '09/2026', 'HIC — Plantões PS SUS', '100,00', 'Descrição corrente', 'PENDENTE', '']
+        ['new-current-request', '08/2026', 'HIC — Plantões PS SUS', '100,00', 'Descrição corrente', 'PENDENTE', '']
       ]
     }),
     createSheetIfNotExists: async () => { currentLedgerCreateCalls++; },

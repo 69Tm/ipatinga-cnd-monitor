@@ -1,48 +1,85 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+
 /**
  * Fonte Fiscal Canônica de Alíquotas do Simples Nacional (PGDAS-D) — DEXMED
- * 
+ *
  * Regras:
- * - pTotTribSN representa a alíquota total estimada dos tributos do Simples Nacional
- *   para fins de transparência fiscal (Lei 12.741/2012 e layout DPS v1.01 regra E0712).
+ * - pTotTribSN representa o percentual aproximado do TOTAL dos tributos do Simples Nacional
+ *   para fins da Lei da Transparência (Lei 12.741/2012, Decreto 8.264/2014 e layout DPS v1.01 regra E0712).
  * - aliquotaIss e pTotTribSN são grandezas fiscais distintas e NUNCA devem ter fallback mútuo.
- * - Proibido default arbitrário ou sintético. Se a competência não possuir apuração
- *   conhecida e validada, o motor deve operar FAIL-CLOSED lançando NATIONAL_PTOTTRIBSN_MISSING.
+ * - As taxas são carregadas de artefato contábil versionado (data/simples-nacional-rates.json)
+ *   ou de input JSON externo validado (NFE_SIMPLES_NACIONAL_RATES_JSON), exigindo evidência documental
+ *   (source_type, source_document_id, source_period, source_value_basis, validated_at).
+ * - Proibido preencher meses futuros ou não apurados por cópia do mês anterior.
+ * - Se a competência não possuir apuração documentalmente comprovada, o motor opera FAIL-CLOSED
+ *   lançando NATIONAL_PTOTTRIBSN_SOURCE_MISSING.
  */
 
-const CANONICAL_SIMPLES_NACIONAL_RATES = Object.freeze({
-  '2026-06': {
-    competencia: '2026-06',
-    pTotTribSN: '2.39',
-    source: 'PGDAS-D_EXTRATO_DEF',
-    validatedAt: '2026-07-15T00:00:00Z'
-  },
-  '2026-07': {
-    competencia: '2026-07',
-    pTotTribSN: '2.39',
-    source: 'PGDAS-D_EXTRATO_DEF',
-    validatedAt: '2026-08-15T00:00:00Z'
-  },
-  '2026-08': {
-    competencia: '2026-08',
-    pTotTribSN: '2.39',
-    source: 'PGDAS-D_EXTRATO_DEF',
-    validatedAt: '2026-09-15T00:00:00Z'
-  },
-  '2026-09': {
-    competencia: '2026-09',
-    pTotTribSN: '2.39',
-    source: 'PGDAS-D_EXTRATO_DEF',
-    validatedAt: '2026-10-15T00:00:00Z'
-  },
-  '2026-10': {
-    competencia: '2026-10',
-    pTotTribSN: '2.39',
-    source: 'PGDAS-D_EXTRATO_DEF',
-    validatedAt: '2026-10-21T00:00:00Z'
+const RATES_FILE_PATH = path.join(__dirname, 'data', 'simples-nacional-rates.json');
+
+const REQUIRED_EVIDENCE_FIELDS = Object.freeze([
+  'competencia',
+  'pTotTribSN',
+  'source_type',
+  'source_document_id',
+  'source_period',
+  'source_value_basis',
+  'validated_at'
+]);
+
+function validateRateEvidenceRecord(record, expectedKey) {
+  if (!record || typeof record !== 'object') {
+    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Registro de alíquota inválido para '${expectedKey}'.`);
   }
-});
+  for (const field of REQUIRED_EVIDENCE_FIELDS) {
+    const val = record[field];
+    if (val === undefined || val === null || String(val).trim() === '') {
+      throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Campo de evidência obrigatório '${field}' ausente para competência '${expectedKey}'.`);
+    }
+  }
+  const num = Number(record.pTotTribSN);
+  if (isNaN(num) || num <= 0 || num > 100) {
+    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: pTotTribSN inválido ('${record.pTotTribSN}') para '${expectedKey}'.`);
+  }
+  if (String(record.source_type).trim() === 'PGDAS-D_EXTRATO_DEF') {
+    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Fonte legada não documentada 'PGDAS-D_EXTRATO_DEF' é proibida.`);
+  }
+  return {
+    competencia: String(record.competencia).trim(),
+    pTotTribSN: num.toFixed(2),
+    source_type: String(record.source_type).trim(),
+    source_document_id: String(record.source_document_id).trim(),
+    source_period: String(record.source_period).trim(),
+    source_value_basis: String(record.source_value_basis).trim(),
+    validated_at: String(record.validated_at).trim()
+  };
+}
+
+function loadCanonicalSimplesNacionalRates(options = {}) {
+  let rawRates = {};
+
+  const envJson = options.envJson !== undefined ? options.envJson : process.env.NFE_SIMPLES_NACIONAL_RATES_JSON;
+  if (envJson && String(envJson).trim()) {
+    const parsed = JSON.parse(envJson);
+    rawRates = parsed.rates || parsed;
+  } else {
+    const filePath = options.filePath || RATES_FILE_PATH;
+    if (!fs.existsSync(filePath)) {
+      return {};
+    }
+    const fileContent = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    rawRates = fileContent.rates || fileContent;
+  }
+
+  const validated = {};
+  for (const [key, rec] of Object.entries(rawRates)) {
+    validated[key] = validateRateEvidenceRecord(rec, key);
+  }
+  return validated;
+}
 
 /**
  * Normaliza qualquer formato de competência para 'AAAA-MM'
@@ -67,44 +104,52 @@ function normalizeCompetenciaKey(competencia) {
 /**
  * Obtém o registro canônico da alíquota do Simples Nacional para uma competência
  */
-function getSimplesNacionalRate(competencia) {
+function getSimplesNacionalRate(competencia, options = {}) {
   const key = normalizeCompetenciaKey(competencia);
   if (!key) return null;
-  const record = CANONICAL_SIMPLES_NACIONAL_RATES[key];
+  const rates = loadCanonicalSimplesNacionalRates(options);
+  const record = rates[key];
   return record ? { ...record } : null;
 }
 
 /**
  * Resolve a alíquota fiscal com validação estrita (Fail-Closed)
- * Se não encontrada, lança NATIONAL_PTOTTRIBSN_MISSING
+ * Se não encontrada ou sem evidência documental, lança NATIONAL_PTOTTRIBSN_SOURCE_MISSING
  */
-function resolveSimplesNacionalRate({ competencia, customRate, source } = {}) {
+function resolveSimplesNacionalRate({ competencia, customRate, customEvidence, envJson, filePath } = {}) {
   const normKey = normalizeCompetenciaKey(competencia);
 
   if (customRate !== undefined && customRate !== null && customRate !== '') {
-    const num = Number(customRate);
-    if (!isNaN(num) && num > 0) {
-      return {
-        competencia: normKey || 'UNKNOWN',
-        pTotTribSN: num.toFixed(2),
-        source: source || 'CUSTOM_VERIFIED',
-        validatedAt: new Date().toISOString()
-      };
+    if (!customEvidence || !customEvidence.source_document_id || !customEvidence.source_value_basis) {
+      throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Taxa customizada para '${competencia}' exige evidência documental explícita (source_document_id e source_value_basis).`);
     }
+    return validateRateEvidenceRecord({
+      competencia: normKey || String(competencia || ''),
+      pTotTribSN: customRate,
+      source_type: customEvidence.source_type || 'VERIFIED_ACCOUNTING_INPUT',
+      source_document_id: customEvidence.source_document_id,
+      source_period: customEvidence.source_period || String(competencia || ''),
+      source_value_basis: customEvidence.source_value_basis,
+      validated_at: customEvidence.validated_at || new Date().toISOString()
+    }, normKey || String(competencia || ''));
   }
 
   if (normKey) {
-    const record = CANONICAL_SIMPLES_NACIONAL_RATES[normKey];
+    const rates = loadCanonicalSimplesNacionalRates({ envJson, filePath });
+    const record = rates[normKey];
     if (record) {
       return { ...record };
     }
   }
 
-  throw new Error(`NATIONAL_PTOTTRIBSN_MISSING: Alíquota total de tributos do Simples Nacional (pTotTribSN) não encontrada para a competência '${competencia}'. Proibido emissão sem apuração fiscal oficial PGDAS-D.`);
+  throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Alíquota total de tributos do Simples Nacional (pTotTribSN) não possui fonte fiscal documentada para a competência '${competencia}'. Proibido emissão sem apuração PGDAS-D validada ou cópia de mês anterior.`);
 }
 
 module.exports = {
-  CANONICAL_SIMPLES_NACIONAL_RATES,
+  RATES_FILE_PATH,
+  REQUIRED_EVIDENCE_FIELDS,
+  validateRateEvidenceRecord,
+  loadCanonicalSimplesNacionalRates,
   normalizeCompetenciaKey,
   getSimplesNacionalRate,
   resolveSimplesNacionalRate

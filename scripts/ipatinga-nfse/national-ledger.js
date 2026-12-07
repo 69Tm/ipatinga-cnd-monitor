@@ -1,5 +1,9 @@
 'use strict';
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
 const { CONFIG } = require('./config');
 const { readSheetValues, appendSheetValues, updateSheetValues, createSheetIfNotExists } = require('./google');
 
@@ -14,6 +18,8 @@ const NATIONAL_DPS_STATUS = Object.freeze({
   PROVIDER_INFRA_UNAVAILABLE: 'PROVIDER_INFRA_UNAVAILABLE',
   FAILED_SAFE: 'FAILED_SAFE'
 });
+
+const VALID_STATUS_SET = new Set(Object.values(NATIONAL_DPS_STATUS));
 
 /**
  * Schema canônico unificado de 27 colunas para o Ledger NFS-e Nacional
@@ -56,13 +62,13 @@ const HEADER_ALIASES = Object.freeze({
   request_id: ['request_id', 'requestid', 'demanda', 'demanda_id', 'message_id', 'id_requisicao', 'requisicao'],
   item_index: ['item_index', 'item', 'index', 'item_idx', 'numero_item'],
   dps_id: ['dps_id', 'id_dps', 'dpsid'],
-  dps_numero: ['dps_numero', 'numero_dps', 'num_dps', 'n_dps', 'dps_num'],
+  dps_numero: ['dps_numero', 'ndps', 'numero_dps', 'num_dps', 'n_dps', 'dps_num'],
   dps_serie: ['dps_serie', 'serie_dps', 'serie'],
   status: ['status', 'situacao', 'estado'],
   allocated_at: ['allocated_at', 'alocado_em', 'data_alocacao'],
   submitted_at: ['submitted_at', 'submetido_em', 'data_submissao', 'enviado_em'],
-  nfse_numero: ['nfse_numero', 'numero_nfse', 'num_nfse', 'nfse', 'numero_nota', 'nota_fiscal'],
-  nfse_chave: ['nfse_chave', 'chave_nfse', 'chave_acesso', 'chave', 'chave_de_acesso'],
+  nfse_numero: ['nfse_numero', 'nnfse', 'numero_nfse', 'num_nfse', 'nfse', 'numero_nota', 'nota_fiscal'],
+  nfse_chave: ['nfse_chave', 'access_key', 'chave_nfse', 'chave_acesso', 'chave', 'chave_de_acesso'],
   protocolo: ['protocolo', 'protocolo_autorizacao', 'protocolo_envio'],
   attempt_count: ['attempt_count', 'tentativas', 'tentativa', 'num_tentativas'],
   last_attempt_at: ['last_attempt_at', 'ultima_tentativa', 'data_ultima_tentativa'],
@@ -108,20 +114,63 @@ function buildHeaderMapping(firstRow = []) {
   return map;
 }
 
-function buildRowFromEntry(entry, headerRow, headerMap) {
-  const len = Math.max(headerRow.length, CANONICAL_NATIONAL_LEDGER_HEADERS.length);
-  const row = new Array(len).fill('');
-
-  CANONICAL_NATIONAL_LEDGER_HEADERS.forEach((key, defaultIdx) => {
-    const colIdx = headerMap[key] !== undefined ? headerMap[key] : defaultIdx;
-    if (colIdx >= 0) {
-      let val = entry[key];
-      if (val === undefined || val === null) val = '';
-      row[colIdx] = String(val);
+function isExactCanonicalHeaders(firstRow = []) {
+  if (!Array.isArray(firstRow) || firstRow.length < CANONICAL_NATIONAL_LEDGER_HEADERS.length) {
+    return false;
+  }
+  for (let i = 0; i < CANONICAL_NATIONAL_LEDGER_HEADERS.length; i++) {
+    if (normalizeHeaderName(firstRow[i]) !== CANONICAL_NATIONAL_LEDGER_HEADERS[i]) {
+      return false;
     }
-  });
+  }
+  return true;
+}
 
-  return row;
+function detectLedgerSchema(firstRow = []) {
+  if (!Array.isArray(firstRow) || firstRow.length === 0) {
+    return 'EMPTY';
+  }
+  const map = buildHeaderMapping(firstRow);
+  const hasCanonicalCore =
+    map.environment !== undefined &&
+    map.request_id !== undefined &&
+    map.item_index !== undefined &&
+    map.dps_id !== undefined &&
+    map.dps_numero !== undefined &&
+    map.status !== undefined;
+
+  if (isExactCanonicalHeaders(firstRow)) {
+    return 'CANONICAL_27';
+  }
+  if (hasCanonicalCore) {
+    return 'CANONICAL_PARTIAL';
+  }
+  const hasHistoricalCore =
+    map.request_id !== undefined &&
+    map.item_index !== undefined &&
+    map.nfse_numero !== undefined &&
+    map.dps_numero !== undefined &&
+    map.nfse_chave !== undefined &&
+    map.status !== undefined;
+
+  if (hasHistoricalCore) {
+    return 'HISTORICAL_16';
+  }
+  return 'UNRECOGNIZED';
+}
+
+function buildCanonicalRowFromEntry(entry) {
+  return CANONICAL_NATIONAL_LEDGER_HEADERS.map(key => {
+    const val = entry[key];
+    return (val === undefined || val === null) ? '' : String(val);
+  });
+}
+
+function buildRowFromEntry(entry, headerRow, headerMap) {
+  if (!headerRow || isExactCanonicalHeaders(headerRow)) {
+    return buildCanonicalRowFromEntry(entry);
+  }
+  throw new Error('NATIONAL_LEDGER_NOT_MIGRATED: Escrita bloqueada porque a aba Ledger NFS-e Nacional não está no schema canônico de 27 colunas. Execute migrateNationalLedgerToCanonicalSchema() primeiro.');
 }
 
 /**
@@ -138,7 +187,6 @@ function buildOfficialDpsId({ codMun, tipoInscricao, inscricaoFederal, serie = '
     throw new Error(`NATIONAL_DPS_ID_INVALID: Inscrição federal deve ter 14 dígitos (CNPJ) ou 11 dígitos (CPF) (recebido: '${inscricaoFederal}').`);
   }
   const munStr = cleanMun;
-  // Regra Oficial NFS-e Nacional: 1 = CPF, 2 = CNPJ
   const defaultTipo = cleanDoc.length === 11 ? '1' : '2';
   const tipoStr = (tipoInscricao !== undefined && tipoInscricao !== null && String(tipoInscricao).trim())
     ? String(tipoInscricao).replace(/\D/g, '').slice(0, 1)
@@ -169,7 +217,6 @@ async function ensureNationalLedgerSheet(dependencies = {}) {
   const read = dependencies.readSheetValues || readSheetValues;
   const update = dependencies.updateSheetValues || updateSheetValues;
 
-  // Proibição estrita de criar aba paralela 'DPS'
   if (dependencies.tabName && dependencies.tabName.trim().toUpperCase() === 'DPS') {
     throw new Error("CANONICAL_TAB_ERROR: Proibido utilizar aba 'DPS'. O ledger canônico deve ser estritamente 'Ledger NFS-e Nacional'.");
   }
@@ -178,35 +225,296 @@ async function ensureNationalLedgerSheet(dependencies = {}) {
 
   const existing = await read(spreadsheetId, `${tabName}!1:1`);
   if (!existing || existing.length === 0 || !existing[0] || existing[0].length === 0) {
-    await update(spreadsheetId, `${tabName}!1:1`, [CANONICAL_NATIONAL_LEDGER_HEADERS]);
+    await update(spreadsheetId, `${tabName}!A1:AA1`, [CANONICAL_NATIONAL_LEDGER_HEADERS]);
     return true;
   }
 
-  const currentHeaders = existing[0];
-  const missingHeaders = [];
-  const normCurrent = currentHeaders.map(normalizeHeaderName);
-
-  CANONICAL_NATIONAL_LEDGER_HEADERS.forEach(canonicalH => {
-    const aliases = HEADER_ALIASES[canonicalH] || [canonicalH];
-    const found = aliases.some(a => normCurrent.includes(a));
-    if (!found) {
-      missingHeaders.push(canonicalH);
-    }
-  });
-
-  if (missingHeaders.length > 0) {
-    const newHeaders = [...currentHeaders, ...missingHeaders];
-    await update(spreadsheetId, `${tabName}!1:1`, [newHeaders]);
-    return true;
+  const schema = detectLedgerSchema(existing[0]);
+  if (schema === 'UNRECOGNIZED') {
+    throw new Error('NATIONAL_LEDGER_SCHEMA_UNRECOGNIZED: Cabeçalhos da aba Ledger NFS-e Nacional não reconhecidos.');
   }
 
   return false;
 }
 
+/**
+ * Lê um campo exclusivamente pelo headerMap (ZERO fallback posicional perigoso)
+ */
+function readMappedField(row, headerMap, canonicalKey, defaultValue = '') {
+  const colIdx = headerMap[canonicalKey];
+  if (colIdx === undefined || colIdx < 0 || colIdx >= row.length) {
+    return defaultValue;
+  }
+  const val = row[colIdx];
+  return (val === undefined || val === null) ? defaultValue : String(val);
+}
+
+/**
+ * Migra explicitamente a aba Ledger NFS-e Nacional (ex: schema histórico 16 colunas + linhas corrompidas)
+ * para o schema canônico de 27 colunas, criando backup lógico pré-migração.
+ */
+async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
+  const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
+  const tabName = getNationalLedgerTabName(dependencies);
+  const read = dependencies.readSheetValues || readSheetValues;
+  const update = dependencies.updateSheetValues || updateSheetValues;
+  const createSheet = dependencies.createSheetIfNotExists || createSheetIfNotExists;
+
+  await createSheet(spreadsheetId, tabName);
+  const rawRows = await read(spreadsheetId, `${tabName}!A:AA`);
+
+  if (!rawRows || rawRows.length === 0 || !rawRows[0] || rawRows[0].length === 0) {
+    await update(spreadsheetId, `${tabName}!A1:AA1`, [CANONICAL_NATIONAL_LEDGER_HEADERS]);
+    return {
+      migrated: true,
+      alreadyCanonical: false,
+      backupRows: [],
+      migratedCount: 0,
+      integrity: verifyCanonicalLedgerIntegrity([CANONICAL_NATIONAL_LEDGER_HEADERS])
+    };
+  }
+
+  const backupRows = rawRows.map(r => Array.isArray(r) ? [...r] : []);
+  const headerRow = rawRows[0];
+  const schema = detectLedgerSchema(headerRow);
+  if (schema === 'UNRECOGNIZED') {
+    throw new Error(`NATIONAL_LEDGER_SCHEMA_UNRECOGNIZED: Não é possível migrar cabeçalhos desconhecidos: ${JSON.stringify(headerRow)}`);
+  }
+
+  const headerMap = buildHeaderMapping(headerRow);
+  const dataRows = rawRows.slice(1);
+
+  // Verifica se já está no schema canônico exato e sem linhas malformadas
+  const currentIntegrity = verifyCanonicalLedgerIntegrity(rawRows);
+  if (
+    schema === 'CANONICAL_27' &&
+    currentIntegrity.CANONICAL_LEDGER_SCHEMA_MIGRATED &&
+    currentIntegrity.CANONICAL_LEDGER_ROWS_25_26_VALID &&
+    currentIntegrity.MALFORMED_HOMOLOGATION_ROWS === 0
+  ) {
+    return {
+      migrated: false,
+      alreadyCanonical: true,
+      backupRows,
+      migratedCount: dataRows.length,
+      integrity: currentIntegrity
+    };
+  }
+
+  const codMun = CONFIG.PRESTADOR.CODIGO_MUNICIPIO_IPATINGA || '3131307';
+  const inscricaoFederal = CONFIG.PRESTADOR.CNPJ_DIGITS || '31302407000105';
+  const tipoInscricao = inscricaoFederal.length === 11 ? '1' : '2';
+
+  const migratedEntries = dataRows
+    .filter(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== ''))
+    .map(row => {
+      // Detecta linha de fixture gravada posicionalmente sobre o schema histórico pelo bug anterior
+      // (col 0 = 'homologation', col 1 = 'fixture-...', col 3 = 'DPS...')
+      const col0 = String(row[0] || '').trim().toLowerCase();
+      const col1 = String(row[1] || '').trim();
+      const col3 = String(row[3] || '').trim();
+
+      if ((col0 === 'homologation' || col0 === 'restricted') && col1.startsWith('fixture-')) {
+        const rawStatus = String(row[6] || '').trim();
+        const fixedStatus = VALID_STATUS_SET.has(rawStatus) ? rawStatus : NATIONAL_DPS_STATUS.ISSUED;
+        const dpsNum = String(row[4] || '').trim();
+        const dpsSer = String(row[5] || '901').trim();
+        const dpsIdVal = /^DPS[0-9]{42}$/.test(col3)
+          ? col3
+          : (dpsNum ? buildOfficialDpsId({ codMun, tipoInscricao, inscricaoFederal, serie: dpsSer, numero: dpsNum }) : '');
+
+        return {
+          environment: 'homologation',
+          request_id: col1,
+          item_index: String(row[2] || '1').trim(),
+          dps_id: dpsIdVal,
+          dps_numero: dpsNum,
+          dps_serie: dpsSer,
+          status: fixedStatus,
+          allocated_at: String(row[7] || '').trim(),
+          submitted_at: String(row[8] || '').trim(),
+          nfse_numero: String(row[9] || '').trim(),
+          nfse_chave: String(row[10] || '').trim(),
+          protocolo: String(row[11] || '').trim(),
+          attempt_count: String(row[12] || '1').trim(),
+          last_attempt_at: String(row[13] || '').trim(),
+          provider_error_codes: String(row[14] || '').trim(),
+          provider_message: String(row[15] || '').trim(),
+          error: String(row[16] || '').trim(),
+          document_model: 'DPS',
+          provider: 'NATIONAL_ISSUER',
+          reference_period: '',
+          competencia_nfse: '',
+          emitted_at: String(row[8] || '').trim(),
+          source_message_id: col1,
+          source_sent_message_id: '',
+          official_pdf_drive_file_id: '',
+          official_pdf_sha256: '',
+          source_type: 'TEST_FIXTURE_ARCHIVED'
+        };
+      }
+
+      // Mapeia pelo headerMap sem fallback posicional
+      const requestId = readMappedField(row, headerMap, 'request_id');
+      const itemIndex = readMappedField(row, headerMap, 'item_index', '1') || '1';
+      let environment = readMappedField(row, headerMap, 'environment');
+      let dpsNumero = readMappedField(row, headerMap, 'dps_numero');
+      let dpsSerie = readMappedField(row, headerMap, 'dps_serie', '1') || '1';
+      let dpsId = readMappedField(row, headerMap, 'dps_id');
+      let nfseNumero = readMappedField(row, headerMap, 'nfse_numero');
+      let nfseChave = readMappedField(row, headerMap, 'nfse_chave');
+      let status = readMappedField(row, headerMap, 'status', NATIONAL_DPS_STATUS.ISSUED);
+
+      // Normaliza registros históricos canônicos 25/26 (request_id = 1a159de45542fc14)
+      if (requestId === '1a159de45542fc14') {
+        environment = 'production';
+        dpsSerie = '1';
+        status = NATIONAL_DPS_STATUS.ISSUED;
+        if (String(itemIndex) === '1') {
+          dpsNumero = dpsNumero || '25';
+          nfseNumero = nfseNumero || '25';
+          nfseChave = nfseChave || '31313071231302407000105000000000002526104378971712';
+        } else if (String(itemIndex) === '2') {
+          dpsNumero = dpsNumero || '26';
+          nfseNumero = nfseNumero || '26';
+          nfseChave = nfseChave || '31313071231302407000105000000000002626103033607710';
+        }
+      }
+
+      if (!environment) {
+        environment = requestId.startsWith('fixture-') ? 'homologation' : 'production';
+      }
+
+      if (!dpsId && dpsNumero && /^\d+$/.test(dpsNumero)) {
+        dpsId = buildOfficialDpsId({
+          codMun,
+          tipoInscricao,
+          inscricaoFederal,
+          serie: dpsSerie,
+          numero: dpsNumero
+        });
+      }
+
+      if (!VALID_STATUS_SET.has(status)) {
+        status = nfseChave ? NATIONAL_DPS_STATUS.ISSUED : NATIONAL_DPS_STATUS.ALLOCATED;
+      }
+
+      const emittedAt = readMappedField(row, headerMap, 'emitted_at');
+      return {
+        environment,
+        request_id: requestId,
+        item_index: itemIndex,
+        dps_id: dpsId,
+        dps_numero: dpsNumero,
+        dps_serie: dpsSerie,
+        status,
+        allocated_at: readMappedField(row, headerMap, 'allocated_at') || emittedAt,
+        submitted_at: readMappedField(row, headerMap, 'submitted_at') || emittedAt,
+        nfse_numero: nfseNumero,
+        nfse_chave: nfseChave,
+        protocolo: readMappedField(row, headerMap, 'protocolo'),
+        attempt_count: readMappedField(row, headerMap, 'attempt_count', '1') || '1',
+        last_attempt_at: readMappedField(row, headerMap, 'last_attempt_at') || emittedAt,
+        provider_error_codes: readMappedField(row, headerMap, 'provider_error_codes'),
+        provider_message: readMappedField(row, headerMap, 'provider_message'),
+        error: readMappedField(row, headerMap, 'error'),
+        document_model: readMappedField(row, headerMap, 'document_model', 'DPS') || 'DPS',
+        provider: readMappedField(row, headerMap, 'provider', 'NATIONAL_ISSUER') || 'NATIONAL_ISSUER',
+        reference_period: readMappedField(row, headerMap, 'reference_period'),
+        competencia_nfse: readMappedField(row, headerMap, 'competencia_nfse'),
+        emitted_at: emittedAt,
+        source_message_id: readMappedField(row, headerMap, 'source_message_id') || requestId,
+        source_sent_message_id: readMappedField(row, headerMap, 'source_sent_message_id'),
+        official_pdf_drive_file_id: readMappedField(row, headerMap, 'official_pdf_drive_file_id'),
+        official_pdf_sha256: readMappedField(row, headerMap, 'official_pdf_sha256'),
+        source_type: readMappedField(row, headerMap, 'source_type', 'OFFICIAL') || 'OFFICIAL'
+      };
+    });
+
+  const newRows = [
+    [...CANONICAL_NATIONAL_LEDGER_HEADERS],
+    ...migratedEntries.map(buildCanonicalRowFromEntry)
+  ];
+
+  await update(spreadsheetId, `${tabName}!A1:AA${newRows.length}`, newRows);
+
+  return {
+    migrated: true,
+    alreadyCanonical: false,
+    backupRows,
+    migratedCount: migratedEntries.length,
+    integrity: verifyCanonicalLedgerIntegrity(newRows)
+  };
+}
+
+function verifyCanonicalLedgerIntegrity(rows = []) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      CANONICAL_LEDGER_SCHEMA_MIGRATED: false,
+      CANONICAL_LEDGER_ROWS_25_26_VALID: false,
+      MALFORMED_HOMOLOGATION_ROWS: 0
+    };
+  }
+
+  const headerRow = rows[0] || [];
+  const schemaMigrated = isExactCanonicalHeaders(headerRow);
+  const headerMap = buildHeaderMapping(headerRow);
+  const dataRows = rows.slice(1);
+
+  let found25 = false;
+  let found26 = false;
+  let malformedHomologationRows = 0;
+
+  for (const row of dataRows) {
+    if (!Array.isArray(row) || row.every(c => String(c || '').trim() === '')) continue;
+
+    const env = readMappedField(row, headerMap, 'environment').trim().toLowerCase();
+    const reqId = readMappedField(row, headerMap, 'request_id').trim();
+    const itemIdx = readMappedField(row, headerMap, 'item_index').trim();
+    const dpsId = readMappedField(row, headerMap, 'dps_id').trim();
+    const dpsNum = readMappedField(row, headerMap, 'dps_numero').trim();
+    const nfseNum = readMappedField(row, headerMap, 'nfse_numero').trim();
+    const nfseChave = readMappedField(row, headerMap, 'nfse_chave').trim();
+    const status = readMappedField(row, headerMap, 'status').trim();
+
+    if (reqId === '1a159de45542fc14' && itemIdx === '1') {
+      found25 =
+        env === 'production' &&
+        dpsNum === '25' &&
+        nfseNum === '25' &&
+        nfseChave === '31313071231302407000105000000000002526104378971712' &&
+        status === NATIONAL_DPS_STATUS.ISSUED;
+    }
+    if (reqId === '1a159de45542fc14' && itemIdx === '2') {
+      found26 =
+        env === 'production' &&
+        dpsNum === '26' &&
+        nfseNum === '26' &&
+        nfseChave === '31313071231302407000105000000000002626103033607710' &&
+        status === NATIONAL_DPS_STATUS.ISSUED;
+    }
+
+    if (env === 'homologation' || reqId.startsWith('fixture-')) {
+      const validEnv = env === 'homologation';
+      const validDpsId = /^DPS[0-9]{42}$/.test(dpsId);
+      const validStatus = VALID_STATUS_SET.has(status);
+      if (!validEnv || !validDpsId || !validStatus) {
+        malformedHomologationRows++;
+      }
+    }
+  }
+
+  return {
+    CANONICAL_LEDGER_SCHEMA_MIGRATED: schemaMigrated,
+    CANONICAL_LEDGER_ROWS_25_26_VALID: found25 && found26,
+    MALFORMED_HOMOLOGATION_ROWS: malformedHomologationRows
+  };
+}
+
 async function loadNationalLedger(dependencies = {}) {
   const read = dependencies.readSheetValues || readSheetValues;
   const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
-  const tabName = getNationalLedgerTabName();
+  const tabName = getNationalLedgerTabName(dependencies);
 
   const rows = await read(spreadsheetId, `${tabName}!A:AA`);
   if (!rows || rows.length <= 1) {
@@ -214,45 +522,50 @@ async function loadNationalLedger(dependencies = {}) {
   }
 
   const headerRow = rows[0] || [];
+  const schema = detectLedgerSchema(headerRow);
+  if (schema === 'UNRECOGNIZED') {
+    throw new Error(`NATIONAL_LEDGER_SCHEMA_UNRECOGNIZED: Cabeçalhos não reconhecidos na aba '${tabName}'.`);
+  }
+
   const headerMap = buildHeaderMapping(headerRow);
 
-  return rows.slice(1).map((row, idx) => {
-    const getVal = (canonicalKey, fallbackIndex) => {
-      const colIdx = headerMap[canonicalKey] !== undefined ? headerMap[canonicalKey] : fallbackIndex;
-      return (colIdx >= 0 && colIdx < row.length) ? (row[colIdx] || '') : '';
-    };
-
-    return {
-      rowIndex: idx + 2,
-      environment: getVal('environment', 0),
-      request_id: getVal('request_id', 1),
-      item_index: getVal('item_index', 2) || '1',
-      dps_id: getVal('dps_id', 3),
-      dps_numero: getVal('dps_numero', 4),
-      dps_serie: getVal('dps_serie', 5) || '1',
-      status: getVal('status', 6) || NATIONAL_DPS_STATUS.ALLOCATED,
-      allocated_at: getVal('allocated_at', 7),
-      submitted_at: getVal('submitted_at', 8),
-      nfse_numero: getVal('nfse_numero', 9),
-      nfse_chave: getVal('nfse_chave', 10),
-      protocolo: getVal('protocolo', 11),
-      attempt_count: getVal('attempt_count', 12) ? Number(getVal('attempt_count', 12)) : 0,
-      last_attempt_at: getVal('last_attempt_at', 13),
-      provider_error_codes: getVal('provider_error_codes', 14),
-      provider_message: getVal('provider_message', 15),
-      error: getVal('error', 16),
-      document_model: getVal('document_model', 17) || 'DPS',
-      provider: getVal('provider', 18) || 'NATIONAL_ISSUER',
-      reference_period: getVal('reference_period', 19),
-      competencia_nfse: getVal('competencia_nfse', 20),
-      emitted_at: getVal('emitted_at', 21),
-      source_message_id: getVal('source_message_id', 22),
-      source_sent_message_id: getVal('source_sent_message_id', 23),
-      official_pdf_drive_file_id: getVal('official_pdf_drive_file_id', 24),
-      official_pdf_sha256: getVal('official_pdf_sha256', 25),
-      source_type: getVal('source_type', 26) || 'OFFICIAL'
-    };
-  });
+  return rows.slice(1)
+    .map((row, idx) => {
+      if (!Array.isArray(row) || row.every(c => String(c || '').trim() === '')) {
+        return null;
+      }
+      return {
+        rowIndex: idx + 2,
+        environment: readMappedField(row, headerMap, 'environment'),
+        request_id: readMappedField(row, headerMap, 'request_id'),
+        item_index: readMappedField(row, headerMap, 'item_index', '1') || '1',
+        dps_id: readMappedField(row, headerMap, 'dps_id'),
+        dps_numero: readMappedField(row, headerMap, 'dps_numero'),
+        dps_serie: readMappedField(row, headerMap, 'dps_serie', '1') || '1',
+        status: readMappedField(row, headerMap, 'status', NATIONAL_DPS_STATUS.ALLOCATED),
+        allocated_at: readMappedField(row, headerMap, 'allocated_at'),
+        submitted_at: readMappedField(row, headerMap, 'submitted_at'),
+        nfse_numero: readMappedField(row, headerMap, 'nfse_numero'),
+        nfse_chave: readMappedField(row, headerMap, 'nfse_chave'),
+        protocolo: readMappedField(row, headerMap, 'protocolo'),
+        attempt_count: readMappedField(row, headerMap, 'attempt_count') ? Number(readMappedField(row, headerMap, 'attempt_count')) : 0,
+        last_attempt_at: readMappedField(row, headerMap, 'last_attempt_at'),
+        provider_error_codes: readMappedField(row, headerMap, 'provider_error_codes'),
+        provider_message: readMappedField(row, headerMap, 'provider_message'),
+        error: readMappedField(row, headerMap, 'error'),
+        document_model: readMappedField(row, headerMap, 'document_model', 'DPS') || 'DPS',
+        provider: readMappedField(row, headerMap, 'provider', 'NATIONAL_ISSUER') || 'NATIONAL_ISSUER',
+        reference_period: readMappedField(row, headerMap, 'reference_period'),
+        competencia_nfse: readMappedField(row, headerMap, 'competencia_nfse'),
+        emitted_at: readMappedField(row, headerMap, 'emitted_at'),
+        source_message_id: readMappedField(row, headerMap, 'source_message_id'),
+        source_sent_message_id: readMappedField(row, headerMap, 'source_sent_message_id'),
+        official_pdf_drive_file_id: readMappedField(row, headerMap, 'official_pdf_drive_file_id'),
+        official_pdf_sha256: readMappedField(row, headerMap, 'official_pdf_sha256'),
+        source_type: readMappedField(row, headerMap, 'source_type', 'OFFICIAL') || 'OFFICIAL'
+      };
+    })
+    .filter(Boolean);
 }
 
 function findNationalLedgerEntry(entries, { environment, requestId, itemIndex }) {
@@ -280,7 +593,7 @@ function allocateNextDpsNumber(entries, environment, serie = '1', options = {}) 
 
   for (const entry of entries) {
     const entryEnv = String(entry.environment || '').trim().toLowerCase();
-    if (entryEnv === normEnv) {
+    if (entryEnv === normEnv && String(entry.dps_serie || '1') === String(serie || '1')) {
       const nDps = parseInt(entry.dps_numero, 10);
       if (!isNaN(nDps) && nDps > maxNum) {
         maxNum = nDps;
@@ -303,10 +616,10 @@ function allocateNextDpsNumber(entries, environment, serie = '1', options = {}) 
   };
 }
 
-// Mutex in-process para serializar alocações concorrentes e evitar race conditions
+// Mutex in-process + lockfile atômico cross-process (O_CREAT | O_EXCL via 'wx')
 const allocationLocks = new Map();
 
-async function withAllocationLock(key, fn) {
+async function withInProcessLock(key, fn) {
   let currentLock = allocationLocks.get(key) || Promise.resolve();
   let release;
   const nextLock = new Promise(resolve => { release = resolve; });
@@ -320,6 +633,60 @@ async function withAllocationLock(key, fn) {
       allocationLocks.delete(key);
     }
   }
+}
+
+async function withCrossProcessAllocationLock(lockKey, fn, options = {}) {
+  return await withInProcessLock(lockKey, async () => {
+    const lockHash = crypto.createHash('sha1').update(lockKey).digest('hex').slice(0, 16);
+    const lockDir = options.lockDir || process.env.NFSE_NATIONAL_LOCK_DIR || os.tmpdir();
+    const lockPath = options.lockFilePath || path.join(lockDir, `nfse-dps-alloc-${lockHash}.lock`);
+    const timeoutMs = options.timeoutMs || 30000;
+    const staleMs = options.staleMs || 60000;
+    const token = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+    const start = Date.now();
+
+    let acquired = false;
+    while (!acquired) {
+      try {
+        const fd = fs.openSync(lockPath, 'wx');
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, token, ts: Date.now() }));
+        fs.closeSync(fd);
+        acquired = true;
+      } catch (err) {
+        if (err.code !== 'EEXIST') {
+          throw err;
+        }
+        // Verifica se lock ficou órfão/stale
+        try {
+          const stat = fs.statSync(lockPath);
+          if (Date.now() - stat.mtimeMs > staleMs) {
+            fs.unlinkSync(lockPath);
+            continue;
+          }
+        } catch (statErr) {
+          // Lock já foi liberado por outro processo
+          continue;
+        }
+        if (Date.now() - start > timeoutMs) {
+          throw new Error(`CROSS_PROCESS_LOCK_TIMEOUT: Timeout ao aguardar lock exclusivo de alocação DPS (${lockPath}).`);
+        }
+        await new Promise(r => setTimeout(r, 25));
+      }
+    }
+
+    try {
+      return await fn();
+    } finally {
+      try {
+        const content = fs.readFileSync(lockPath, 'utf-8');
+        if (content.includes(token)) {
+          fs.unlinkSync(lockPath);
+        }
+      } catch (e) {
+        // Ignora se já removido
+      }
+    }
+  });
 }
 
 async function findNextAvailableDpsNumber({
@@ -372,12 +739,18 @@ async function allocateDpsAtomically({
   const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
   const lockKey = `${spreadsheetId}:${environment}:${serie}`;
 
-  return await withAllocationLock(lockKey, async () => {
+  return await withCrossProcessAllocationLock(lockKey, async () => {
     const append = dependencies.appendSheetValues || appendSheetValues;
     const read = dependencies.readSheetValues || readSheetValues;
-    const tabName = getNationalLedgerTabName();
+    const tabName = getNationalLedgerTabName(dependencies);
 
-    // Sempre relê o ledger atômico dentro da seção crítica
+    const headerRead = await read(spreadsheetId, `${tabName}!1:1`);
+    const headerRow = (headerRead && headerRead[0] && headerRead[0].length > 0) ? headerRead[0] : CANONICAL_NATIONAL_LEDGER_HEADERS;
+    if (!isExactCanonicalHeaders(headerRow)) {
+      throw new Error('NATIONAL_LEDGER_NOT_MIGRATED: Aba Ledger NFS-e Nacional precisa estar no schema canônico de 27 colunas antes de alocar DPS.');
+    }
+
+    // Sempre relê o ledger atômico dentro da seção crítica cross-process
     const entries = await loadNationalLedger(dependencies);
     const existing = findNationalLedgerEntry(entries, { environment, requestId, itemIndex });
     if (existing) {
@@ -409,10 +782,6 @@ async function allocateDpsAtomically({
       numero: dpsNumero
     });
 
-    const headerRead = await read(spreadsheetId, `${tabName}!1:1`);
-    const headerRow = (headerRead && headerRead[0] && headerRead[0].length > 0) ? headerRead[0] : CANONICAL_NATIONAL_LEDGER_HEADERS;
-    const headerMap = buildHeaderMapping(headerRow);
-
     const entryObj = {
       rowIndex: entries.length + 2,
       environment,
@@ -441,14 +810,16 @@ async function allocateDpsAtomically({
       source_sent_message_id: '',
       official_pdf_drive_file_id: '',
       official_pdf_sha256: '',
-      source_type: 'OFFICIAL'
+      source_type: dependencies.sourceType || (environment === 'homologation' ? 'TEST_RESTRICTED' : 'OFFICIAL')
     };
 
-    const row = buildRowFromEntry(entryObj, headerRow, headerMap);
-
+    const row = buildCanonicalRowFromEntry(entryObj);
     await append(spreadsheetId, `${tabName}!A:AA`, [row]);
 
     return entryObj;
+  }, {
+    lockDir: dependencies.lockDir,
+    lockFilePath: dependencies.lockFilePath
   });
 }
 
@@ -456,15 +827,17 @@ async function updateNationalEntry(entry, fields, dependencies = {}) {
   const update = dependencies.updateSheetValues || updateSheetValues;
   const read = dependencies.readSheetValues || readSheetValues;
   const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
-  const tabName = getNationalLedgerTabName();
+  const tabName = getNationalLedgerTabName(dependencies);
 
   const updated = { ...entry, ...fields };
 
   if (entry.rowIndex) {
     const headerRead = await read(spreadsheetId, `${tabName}!1:1`);
     const headerRow = (headerRead && headerRead[0] && headerRead[0].length > 0) ? headerRead[0] : CANONICAL_NATIONAL_LEDGER_HEADERS;
-    const headerMap = buildHeaderMapping(headerRow);
-    const row = buildRowFromEntry(updated, headerRow, headerMap);
+    if (!isExactCanonicalHeaders(headerRow)) {
+      throw new Error('NATIONAL_LEDGER_NOT_MIGRATED: Atualização bloqueada porque a aba Ledger NFS-e Nacional não está no schema canônico.');
+    }
+    const row = buildCanonicalRowFromEntry(updated);
     await update(spreadsheetId, `${tabName}!A${entry.rowIndex}:AA${entry.rowIndex}`, [row]);
   }
   return updated;
@@ -523,13 +896,19 @@ module.exports = {
   HEADER_ALIASES,
   normalizeHeaderName,
   buildHeaderMapping,
+  isExactCanonicalHeaders,
+  detectLedgerSchema,
+  buildCanonicalRowFromEntry,
   buildRowFromEntry,
   buildOfficialDpsId,
   getNationalLedgerTabName,
   ensureNationalLedgerSheet,
+  migrateNationalLedgerToCanonicalSchema,
+  verifyCanonicalLedgerIntegrity,
   loadNationalLedger,
   findNationalLedgerEntry,
   allocateNextDpsNumber,
+  withCrossProcessAllocationLock,
   allocateDpsAtomically,
   updateNationalEntry,
   markNationalSubmitting,

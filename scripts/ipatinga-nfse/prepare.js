@@ -281,15 +281,18 @@ function buildUnsignedCandidateXml(candidate) {
 function buildHomologationFixture(options = {}) {
   const requestId = options.requestId || `fixture-homologation-${Date.now()}`;
   const now = new Date();
-  const competencia = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-  const competenciaData = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+  const competencia = options.competencia || '08/2026';
+  const [compMes, compAno] = competencia.split('/');
+  const competenciaData = `${compAno}-${compMes}-01`;
   const paymentBlock = getPaymentInstructions();
 
   let rateInfo = null;
   try {
     rateInfo = resolveSimplesNacionalRate({ competencia });
   } catch (errRate) {
-    rateInfo = resolveSimplesNacionalRate({ competencia: '10/2026' });
+    // Em ambiente legado ABRASF (production antes do corte ou sem uso de pTotTribSN),
+    // mantém null para que apenas o Emissor Nacional opere fail-closed com NATIONAL_PTOTTRIBSN_SOURCE_MISSING.
+    rateInfo = null;
   }
 
   const candidate = {
@@ -326,7 +329,7 @@ function buildHomologationFixture(options = {}) {
     codigoCnae: null,
     aliquotaIss: null,
     pTotTribSN: rateInfo ? rateInfo.pTotTribSN : null,
-    pTotTribSNSource: rateInfo ? rateInfo.source : null,
+    pTotTribSNSource: rateInfo ? rateInfo.source_document_id : null,
     valorIss: null,
     rpsStatus: 'PENDING_ALLOCATION',
     rpsNumero: '',
@@ -350,21 +353,25 @@ function buildHomologationFixture(options = {}) {
   };
 }
 
-function buildControlledCandidate({ requestId, environment = 'production' }) {
+function buildControlledCandidate({ requestId, environment = 'production', competencia: explicitCompetencia = null }) {
   if (environment === 'production' && process.env.NFE_ALLOW_CONTROLLED_PRODUCTION_TEST !== 'true') {
     throw new Error('CONTROLLED_PRODUCTION_TEST_DISABLED: Fixtures controladas em produção exigem NFE_ALLOW_CONTROLLED_PRODUCTION_TEST=true.');
   }
 
   const now = new Date();
-  const competencia = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-  const competenciaData = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+  // Em ambiente de homologação/teste controlado, usa explicitamente competência com PGDAS-D documentado (08/2026) salvo se especificado
+  const competencia = explicitCompetencia || (environment === 'homologation' ? '08/2026' : `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`);
+  const [compMes, compAno] = competencia.split('/');
+  const competenciaData = `${compAno}-${compMes}-01`;
   const paymentBlock = getPaymentInstructions();
 
   let rateInfo = null;
   try {
     rateInfo = resolveSimplesNacionalRate({ competencia });
   } catch (errRate) {
-    rateInfo = resolveSimplesNacionalRate({ competencia: '10/2026' });
+    // Em ambiente legado ABRASF (production antes do corte ou sem uso de pTotTribSN),
+    // mantém null para que apenas o Emissor Nacional opere fail-closed com NATIONAL_PTOTTRIBSN_SOURCE_MISSING.
+    rateInfo = null;
   }
 
   const candidate = {
@@ -402,7 +409,7 @@ function buildControlledCandidate({ requestId, environment = 'production' }) {
     codigoCnae: null,
     aliquotaIss: null,
     pTotTribSN: rateInfo ? rateInfo.pTotTribSN : null,
-    pTotTribSNSource: rateInfo ? rateInfo.source : null,
+    pTotTribSNSource: rateInfo ? rateInfo.source_document_id : null,
     valorIss: null,
     rpsStatus: 'PENDING_ALLOCATION',
     rpsNumero: '',
@@ -616,7 +623,7 @@ function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], n
       codigoCnae: null,
       aliquotaIss: null, // Motor fiscal não fixa alíquota; prefeitura apura no Simples Nacional
       pTotTribSN: rateInfo ? rateInfo.pTotTribSN : null,
-      pTotTribSNSource: rateInfo ? rateInfo.source : null,
+      pTotTribSNSource: rateInfo ? rateInfo.source_document_id : null,
       valorIss: null,
       rpsStatus: 'PENDING_ALLOCATION',
       rpsNumero: '',

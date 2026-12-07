@@ -1,5 +1,9 @@
 'use strict';
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
 const assert = require('assert');
 const forge = require('node-forge');
 const {
@@ -22,6 +26,8 @@ const {
   buildOfficialDpsId,
   getNationalLedgerTabName,
   ensureNationalLedgerSheet,
+  migrateNationalLedgerToCanonicalSchema,
+  verifyCanonicalLedgerIntegrity,
   buildHeaderMapping,
   allocateNextDpsNumber,
   allocateDpsAtomically,
@@ -31,7 +37,7 @@ const {
   markNationalTimeout
 } = require('../national-ledger');
 const {
-  CANONICAL_SIMPLES_NACIONAL_RATES,
+  loadCanonicalSimplesNacionalRates,
   getSimplesNacionalRate,
   resolveSimplesNacionalRate
 } = require('../simples-nacional-rates');
@@ -527,83 +533,174 @@ async function run() {
   assert.ok(CANONICAL_NATIONAL_LEDGER_HEADERS.includes('official_pdf_drive_file_id'));
   assert.ok(CANONICAL_NATIONAL_LEDGER_HEADERS.includes('source_type'));
 
-  // 1.3 Preservação retrocompatível e integridade do histórico (NFS-e 25 e 26 da demanda 1a159de45542fc14)
-  const historicalSpreadsheet = [
-    ['Ambiente', 'Request ID', 'Item', 'ID DPS', 'Número DPS', 'Série DPS', 'Status', 'Data Alocação', 'Data Submissão', 'Número NFS-e', 'Chave NFS-e'],
-    ['production', '1a159de45542fc14', '1', 'DPS313130723130240700010500001000000000000025', '25', '1', 'ISSUED', '2026-10-21T10:00:00Z', '2026-10-21T10:05:00Z', '25', '31313071231302407000105000000000002526100000000000'],
-    ['production', '1a159de45542fc14', '2', 'DPS313130723130240700010500001000000000000026', '26', '1', 'ISSUED', '2026-10-21T10:00:00Z', '2026-10-21T10:05:00Z', '26', '31313071231302407000105000000000002626100000000000']
+  // 1.3 Migração canônica explícita de schema histórico de 16 colunas + linha de homologação malformada
+  const historical16Sheet = [
+    [
+      'request_id', 'item_index', 'nNFSe', 'nDPS', 'document_model', 'provider',
+      'access_key', 'reference_period', 'competencia_nfse', 'emitted_at',
+      'source_message_id', 'source_sent_message_id', 'status',
+      'official_pdf_drive_file_id', 'official_pdf_sha256', 'source_type'
+    ],
+    [
+      '1a159de45542fc14', '1', '25', '25', 'DPS', 'NATIONAL_ISSUER',
+      '31313071231302407000105000000000002526104378971712', '09/2026', '2026-09-01', '2026-10-21T10:05:00Z',
+      '1a159de45542fc14', 'sent-msg-25', 'ISSUED',
+      'drive-file-25', 'sha256-25', 'OFFICIAL'
+    ],
+    [
+      '1a159de45542fc14', '2', '26', '26', 'DPS', 'NATIONAL_ISSUER',
+      '31313071231302407000105000000000002626103033607710', '09/2026', '2026-09-01', '2026-10-21T10:06:00Z',
+      '1a159de45542fc14', 'sent-msg-26', 'ISSUED',
+      'drive-file-26', 'sha256-26', 'OFFICIAL'
+    ],
+    // Linha malformada gravada posicionalmente antes da migração
+    [
+      'homologation', 'fixture-restricted-exactly-once-mvo7fdsg', '1',
+      'DPS313130723130240700010500901000000000000001', '1', '901',
+      '1', '2026-10-25T19:00:00Z', '2026-10-25T19:00:05Z',
+      '1', '31313079999999999999999999999999999999999999', 'PROT1'
+    ]
   ];
 
-  const loadedHistorical = await loadNationalLedger({
+  // Leitura sem fallback posicional reconhece nNFSe/nDPS/access_key corretamente
+  const loadedFromHistorical16 = await loadNationalLedger({
     spreadsheetId: 'hist-sheet',
-    readSheetValues: async () => historicalSpreadsheet
+    readSheetValues: async () => historical16Sheet.slice(0, 3)
+  });
+  assert.strictEqual(loadedFromHistorical16[0].nfse_numero, '25');
+  assert.strictEqual(loadedFromHistorical16[0].dps_numero, '25');
+  assert.strictEqual(loadedFromHistorical16[0].nfse_chave, '31313071231302407000105000000000002526104378971712');
+  assert.strictEqual(loadedFromHistorical16[1].nfse_numero, '26');
+  assert.strictEqual(loadedFromHistorical16[1].dps_numero, '26');
+
+  // Escrita em aba não migrada é bloqueada (fail-closed)
+  await assert.rejects(async () => {
+    await allocateDpsAtomically({
+      environment: 'homologation',
+      requestId: 'req-blocked-before-migration',
+      itemIndex: 1
+    }, {
+      spreadsheetId: 'hist-sheet',
+      readSheetValues: async () => historical16Sheet
+    });
+  }, /NATIONAL_LEDGER_NOT_MIGRATED/);
+
+  // Schema desconhecido falha fechado sem fallback posicional
+  await assert.rejects(async () => {
+    await loadNationalLedger({
+      spreadsheetId: 'bad-sheet',
+      readSheetValues: async () => [['foo', 'bar'], ['a', 'b']]
+    });
+  }, /NATIONAL_LEDGER_SCHEMA_UNRECOGNIZED/);
+
+  // Executa migração canônica explícita
+  let migratedSheetState = historical16Sheet.map(r => [...r]);
+  const migrationResult = await migrateNationalLedgerToCanonicalSchema({
+    spreadsheetId: 'hist-sheet',
+    createSheetIfNotExists: async () => true,
+    readSheetValues: async () => migratedSheetState,
+    updateSheetValues: async (_id, _range, rows) => {
+      migratedSheetState = rows;
+      return { updatedRows: rows.length };
+    }
   });
 
-  assert.strictEqual(loadedHistorical.length, 2);
-  assert.strictEqual(loadedHistorical[0].request_id, '1a159de45542fc14');
-  assert.strictEqual(loadedHistorical[0].dps_numero, '25');
-  assert.strictEqual(loadedHistorical[0].nfse_numero, '25');
-  assert.strictEqual(loadedHistorical[1].dps_numero, '26');
-  assert.strictEqual(loadedHistorical[1].nfse_numero, '26');
+  assert.strictEqual(migrationResult.migrated, true);
+  assert.strictEqual(migrationResult.backupRows.length, 4, 'Backup lógico deve preservar todas as linhas originais');
+  assert.strictEqual(migrationResult.integrity.CANONICAL_LEDGER_SCHEMA_MIGRATED, true);
+  assert.strictEqual(migrationResult.integrity.CANONICAL_LEDGER_ROWS_25_26_VALID, true);
+  assert.strictEqual(migrationResult.integrity.MALFORMED_HOMOLOGATION_ROWS, 0);
+
+  const loadedMigrated = await loadNationalLedger({
+    spreadsheetId: 'hist-sheet',
+    readSheetValues: async () => migratedSheetState
+  });
+  assert.strictEqual(loadedMigrated.length, 3);
+  assert.strictEqual(loadedMigrated[0].environment, 'production');
+  assert.strictEqual(loadedMigrated[0].official_pdf_drive_file_id, 'drive-file-25');
+  assert.strictEqual(loadedMigrated[0].official_pdf_sha256, 'sha256-25');
+  assert.strictEqual(loadedMigrated[1].environment, 'production');
+  assert.strictEqual(loadedMigrated[2].environment, 'homologation');
+  assert.strictEqual(loadedMigrated[2].request_id, 'fixture-restricted-exactly-once-mvo7fdsg');
+  assert.strictEqual(loadedMigrated[2].status, 'ISSUED');
 
   // 1.4 Sequência em produção: próxima alocação DEVE ser >= 27 e NUNCA DPS 1
-  const nextProd = allocateNextDpsNumber(loadedHistorical, 'production', '1');
+  const nextProd = allocateNextDpsNumber(loadedMigrated, 'production', '1');
   assert.strictEqual(nextProd.dpsNumero, '27', 'Próxima DPS em produção deve iniciar após 26 (mínimo 27)');
 
   const emptyProd = allocateNextDpsNumber([], 'production', '1');
   assert.strictEqual(emptyProd.dpsNumero, '27', 'Produção vazia deve respeitar piso histórico 26 (próximo 27)');
 
-  // 1.5 Concorrência atômica: 10 chamadas simultâneas via Promise.all
-  const concurrentSheet = [];
-  const concurrentDeps = {
-    spreadsheetId: 'concurrent-sheet',
-    readSheetValues: async (_id, range) => {
-      if (range.includes('!1:1')) return [CANONICAL_NATIONAL_LEDGER_HEADERS];
-      return [CANONICAL_NATIONAL_LEDGER_HEADERS, ...concurrentSheet];
-    },
-    appendSheetValues: async (_id, range, rows) => {
-      concurrentSheet.push(...rows);
-      return { updatedRows: rows.length };
-    },
-    updateSheetValues: async () => ({ updatedRows: 1 }),
-    createSheetIfNotExists: async () => true
-  };
+  // 1.5 Concorrência REAL Cross-Process (2 PIDs Node independentes)
+  const tmpXprocDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nfse-unit-xproc-'));
+  const xprocDb = path.join(tmpXprocDir, 'state.json');
+  const xprocLockDir = path.join(tmpXprocDir, 'locks');
+  fs.mkdirSync(xprocLockDir, { recursive: true });
+  fs.writeFileSync(xprocDb, JSON.stringify({ rows: [[...CANONICAL_NATIONAL_LEDGER_HEADERS]] }), 'utf-8');
+  const xprocWorker = path.join(__dirname, '..', 'cross-process-worker.js');
 
-  const concurrencyPromises = Array.from({ length: 10 }, (_, i) => {
-    return allocateDpsAtomically({
-      environment: 'homologation',
-      requestId: `req-concurrent-${i + 1}`,
-      itemIndex: 1,
-      serie: '1'
-    }, concurrentDeps);
+  const runXprocWorker = (reqId) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      xprocWorker,
+      `--db=${xprocDb}`,
+      `--lock-dir=${xprocLockDir}`,
+      `--request-id=${reqId}`,
+      '--item-index=1',
+      '--environment=homologation'
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => { stdout += d.toString(); });
+    child.stderr.on('data', d => { stderr += d.toString(); });
+    child.on('close', code => {
+      if (code !== 0) return reject(new Error(`Worker exit ${code}: ${stderr}`));
+      const line = stdout.split(/\r?\n/).find(l => l.startsWith('CROSS_PROCESS_WORKER_RESULT='));
+      resolve(JSON.parse(line.replace('CROSS_PROCESS_WORKER_RESULT=', '')));
+    });
   });
 
-  const concurrentResults = await Promise.all(concurrencyPromises);
-  const allocatedIds = concurrentResults.map(r => r.dps_id);
-  const uniqueIds = new Set(allocatedIds);
-
-  assert.strictEqual(uniqueIds.size, 10, 'Todas as 10 alocações concorrentes devem gerar DPS IDs únicos');
-  const duplicateCount = allocatedIds.length - uniqueIds.size;
-  assert.strictEqual(duplicateCount, 0, 'DUPLICATE_DPS_ID deve ser estritamente 0');
-  console.log('   ✓ DPS_ALLOCATION_CONCURRENCY=PASS (10/10 únicas, DUPLICATE_DPS_ID=0)');
+  try {
+    const [wp1, wp2] = await Promise.all([
+      runXprocWorker('xproc-test-1'),
+      runXprocWorker('xproc-test-2')
+    ]);
+    assert.notStrictEqual(wp1.pid, wp2.pid, 'Devem ser dois processos Node com PIDs distintos');
+    assert.notStrictEqual(wp1.dps_id, wp2.dps_id, 'DUPLICATE_DPS_ID deve ser 0 entre processos');
+    console.log(`   ✓ CROSS_PROCESS_ALLOCATION_TEST=PASS (PIDs ${wp1.pid} & ${wp2.pid}, DUPLICATE_DPS_ID=0)`);
+  } finally {
+    fs.rmSync(tmpXprocDir, { recursive: true, force: true });
+  }
 
   // =========================================================================
-  // 13. GATE 3 — ALÍQUOTA DO SIMPLES NACIONAL (pTotTribSN) FISCALMENTE CORRETA
+  // 13. GATE 3 — ALÍQUOTA DO SIMPLES NACIONAL (pTotTribSN) DOCUMENTALMENTE COMPROVADA
   // =========================================================================
-  console.log('Testing GATE 3: Simples Nacional Rates (pTotTribSN) Fail-Closed & Canonical Rates...');
+  console.log('Testing GATE 3: Simples Nacional Rates (pTotTribSN) PGDAS-D Real & Fail-Closed...');
 
-  // 3.1 Busca canônica por competência
+  // 3.1 Busca canônica por competência com evidência documental real (Gmail 1a08c8aa1ed3f23f)
+  const rate06 = resolveSimplesNacionalRate({ competencia: '06/2026' });
+  assert.strictEqual(rate06.pTotTribSN, '7.20');
+  assert.strictEqual(rate06.source_type, 'GMAIL_PGDAS_D_EXTRATO');
+  assert.ok(rate06.source_document_id.includes('EXTRATO 06.2026.pdf'));
+
+  const rate07 = resolveSimplesNacionalRate({ competencia: '07/2026' });
+  assert.strictEqual(rate07.pTotTribSN, '7.57');
+
   const rate08 = resolveSimplesNacionalRate({ competencia: '08/2026' });
-  assert.strictEqual(rate08.pTotTribSN, '2.39');
-  assert.strictEqual(rate08.source, 'PGDAS-D_EXTRATO_DEF');
+  assert.strictEqual(rate08.pTotTribSN, '7.53');
+  assert.ok(rate08.source_document_id.includes('EXTRATO 08.2026.pdf'));
 
-  const rate10 = resolveSimplesNacionalRate({ competencia: '2026-10-01' });
-  assert.strictEqual(rate10.pTotTribSN, '2.39');
+  // 3.2 Meses sem PGDAS-D documentado (09/2026, 10/2026, 01/2020) falham fechado
+  assert.throws(() => {
+    resolveSimplesNacionalRate({ competencia: '09/2026' });
+  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
 
-  // 3.2 Competência desconhecida sem apuração lança NATIONAL_PTOTTRIBSN_MISSING
+  assert.throws(() => {
+    resolveSimplesNacionalRate({ competencia: '2026-10-01' });
+  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
+
   assert.throws(() => {
     resolveSimplesNacionalRate({ competencia: '01/2020' });
-  }, /NATIONAL_PTOTTRIBSN_MISSING/);
+  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
 
   // 3.3 Fail-Closed no buildNationalDpsXml: ausência de pTotTribSN lança erro imediato
   assert.throws(() => {
@@ -615,7 +712,7 @@ async function run() {
         pTotTribSN: null
       }
     });
-  }, /NATIONAL_PTOTTRIBSN_MISSING/);
+  }, /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
 
   // 3.4 Estrita separação: aliquotaIss é municipal e não interfere em pTotTribSN
   const dpsWithBoth = buildNationalDpsXml({
@@ -623,12 +720,12 @@ async function run() {
     valores: {
       valorServicos: 100,
       aliquotaIss: 5.00,
-      pTotTribSN: '2.39'
+      pTotTribSN: '7.53'
     }
   });
   assert.ok(dpsWithBoth.xml.includes('<pAliq>5.00</pAliq>'));
-  assert.ok(dpsWithBoth.xml.includes('<pTotTribSN>2.39</pTotTribSN>'));
-  console.log('   ✓ GATE 3 PASS: pTotTribSN fail-closed e separação estrita validados');
+  assert.ok(dpsWithBoth.xml.includes('<pTotTribSN>7.53</pTotTribSN>'));
+  console.log('   ✓ GATE 3 PASS: pTotTribSN PGDAS-D real (7.20/7.57/7.53), fail-closed 09/10-2026 e separação estrita validados');
 
   // =========================================================================
   // 14. GATE 2 — EXACTLY-ONCE REAL & RECONCILIAÇÃO DE TIMEOUT (SEM RPS)

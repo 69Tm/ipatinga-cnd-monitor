@@ -620,11 +620,14 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
 
   // 2. Prepara a demanda
   let prepared;
-  if (requestId.startsWith('fixture-homologation') || requestId.startsWith('fixture-controlada')) {
+  if (requestId.startsWith('fixture-homologation') || requestId.startsWith('fixture-controlada') || requestId.startsWith('fixture-restricted')) {
     if (environment === 'production' && process.env.NFE_ALLOW_CONTROLLED_PRODUCTION_TEST !== 'true') {
       throw new Error('CONTROLLED_PRODUCTION_TEST_DISABLED: Fixtures controladas em produção exigem NFE_ALLOW_CONTROLLED_PRODUCTION_TEST=true.');
     }
-    prepared = buildControlledCandidate({ requestId, environment });
+    prepared = buildControlledCandidate({ requestId, environment, competencia: dependencies.competencia });
+    if (prepared.candidates && prepared.candidates[0] && environment === 'homologation') {
+      prepared.candidates[0].codigoTribMunicipal = null;
+    }
   } else {
     const [demandasRaw, tomadoresRaw, patternsRaw, notasRaw] = await Promise.all([
       read(spreadsheetId, `${CONFIG.SHEETS.TABS.DEMANDAS}!A:Z`),
@@ -651,6 +654,13 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     throw new Error(`CANDIDATE_INDEX_OUT_OF_BOUNDS: index ${itemIndex}`);
   }
 
+  const nationalProvider = dependencies.provider || createNationalIssuerProvider({
+    environment,
+    baseUrl: dependencies.baseUrl,
+    certData,
+    transport: dependencies.transport || dependencies.executeHttpRequest
+  });
+
   // 3. Alocação Atômica de DPS (se ainda não existia)
   if (!nationalEntry) {
     if (!dryRun) {
@@ -658,8 +668,9 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
         environment,
         requestId,
         itemIndex,
-        serie: '1'
-      }, dependencies);
+        serie: dependencies.serie || (requestId.startsWith('fixture-restricted') ? '901' : '1'),
+        checkProviderHead: dependencies.checkProviderHead !== false
+      }, { ...dependencies, provider: nationalProvider, certData });
     } else {
       const dpsIdMock = buildOfficialDpsId({
         codMun: CONFIG.PRESTADOR.CODIGO_MUNICIPIO_IPATINGA || '3131307',
@@ -737,11 +748,6 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
 
   // 6. Submissão Real via National Provider
   nationalEntry = await markNationalSubmitting(nationalEntry, dependencies);
-
-  const nationalProvider = createNationalIssuerProvider({
-    environment,
-    transport: dependencies.transport || dependencies.executeHttpRequest
-  });
 
   let submitResult;
   try {
@@ -1077,11 +1083,14 @@ async function issueNfse({ requestId, itemIndex = 1, certData, dryRun = false },
 
   // 3. Prepara a demanda (se não for caso já emitido/bloqueado no ledger)
   let prepared;
-  if (requestId.startsWith('fixture-homologation') || requestId.startsWith('fixture-controlada')) {
+  if (requestId.startsWith('fixture-homologation') || requestId.startsWith('fixture-controlada') || requestId.startsWith('fixture-restricted')) {
     if (environment === 'production' && process.env.NFE_ALLOW_CONTROLLED_PRODUCTION_TEST !== 'true') {
       throw new Error('CONTROLLED_PRODUCTION_TEST_DISABLED: Fixtures controladas em produção exigem NFE_ALLOW_CONTROLLED_PRODUCTION_TEST=true.');
     }
-    prepared = buildControlledCandidate({ requestId, environment });
+    prepared = buildControlledCandidate({ requestId, environment, competencia: dependencies.competencia });
+    if (prepared.candidates && prepared.candidates[0] && environment === 'homologation') {
+      prepared.candidates[0].codigoTribMunicipal = null;
+    }
   } else {
     const [demandasRaw, tomadoresRaw, patternsRaw, notasRaw] = await Promise.all([
       read(spreadsheetId, `${CONFIG.SHEETS.TABS.DEMANDAS}!A:Z`),

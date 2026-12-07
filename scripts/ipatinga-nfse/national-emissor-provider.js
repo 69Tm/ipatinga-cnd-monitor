@@ -194,7 +194,7 @@ function buildNationalDpsXml({
   // FAIL-CLOSED: Estritamente proibido fallback para aliquotaIss, aliquota ou constante sintética.
   const rawTotTribSN = valores.pTotTribSN;
   if (rawTotTribSN === undefined || rawTotTribSN === null || rawTotTribSN === '' || isNaN(Number(rawTotTribSN)) || Number(rawTotTribSN) <= 0) {
-    throw new Error(`NATIONAL_PTOTTRIBSN_MISSING: Alíquota total de tributos do Simples Nacional (pTotTribSN) é obrigatória e deve ser um número positivo (recebido: '${rawTotTribSN}'). Proibido fallback para aliquotaIss ou valores sintéticos.`);
+    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_MISSING: Alíquota total de tributos do Simples Nacional (pTotTribSN) é obrigatória e deve ser um número positivo (recebido: '${rawTotTribSN}'). Proibido fallback para aliquotaIss ou valores sintéticos.`);
   }
   const numTotTribSN = Number(rawTotTribSN).toFixed(2);
 
