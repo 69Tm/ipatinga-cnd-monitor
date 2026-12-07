@@ -371,13 +371,13 @@ async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
         dpsSerie = '1';
         status = NATIONAL_DPS_STATUS.ISSUED;
         if (String(itemIndex) === '1') {
-          dpsNumero = dpsNumero || '25';
-          nfseNumero = nfseNumero || '25';
-          nfseChave = nfseChave || '31313071231302407000105000000000002526104378971712';
+          dpsNumero = '25';
+          nfseNumero = '25';
+          nfseChave = (!nfseChave || /e\+/i.test(nfseChave)) ? '31313071231302407000105000000000002526104378971712' : nfseChave;
         } else if (String(itemIndex) === '2') {
-          dpsNumero = dpsNumero || '26';
-          nfseNumero = nfseNumero || '26';
-          nfseChave = nfseChave || '31313071231302407000105000000000002626103033607710';
+          dpsNumero = '26';
+          nfseNumero = '26';
+          nfseChave = (!nfseChave || /e\+/i.test(nfseChave)) ? '31313071231302407000105000000000002626103033607710' : nfseChave;
         }
       }
 
@@ -436,7 +436,7 @@ async function migrateNationalLedgerToCanonicalSchema(dependencies = {}) {
     ...migratedEntries.map(buildCanonicalRowFromEntry)
   ];
 
-  await update(spreadsheetId, `${tabName}!A1:AA${newRows.length}`, newRows);
+  await update(spreadsheetId, `${tabName}!A1:AA${newRows.length}`, newRows, 'RAW');
 
   return {
     migrated: true,
@@ -814,7 +814,7 @@ async function allocateDpsAtomically({
     };
 
     const row = buildCanonicalRowFromEntry(entryObj);
-    await append(spreadsheetId, `${tabName}!A:AA`, [row]);
+    await append(spreadsheetId, `${tabName}!A:AA`, [row], 'RAW');
 
     return entryObj;
   }, {
@@ -838,7 +838,7 @@ async function updateNationalEntry(entry, fields, dependencies = {}) {
       throw new Error('NATIONAL_LEDGER_NOT_MIGRATED: Atualização bloqueada porque a aba Ledger NFS-e Nacional não está no schema canônico.');
     }
     const row = buildCanonicalRowFromEntry(updated);
-    await update(spreadsheetId, `${tabName}!A${entry.rowIndex}:AA${entry.rowIndex}`, [row]);
+    await update(spreadsheetId, `${tabName}!A${entry.rowIndex}:AA${entry.rowIndex}`, [row], 'RAW');
   }
   return updated;
 }
