@@ -326,11 +326,16 @@ function buildNationalDpsPayloadFromCandidate({
   const endToma = candidate.enderecoTomador || {};
   const servicoDescricao = discriminacaoOverride || candidate.descricao;
 
+  const rawEmissao = candidate.dataEmissao;
+  const emissao = (rawEmissao && !/^\d{4}-\d{2}-\d{2}$/.test(String(rawEmissao).trim()))
+    ? rawEmissao
+    : new Date();
+
   return {
     dpsNumero: String(dpsNumero || '').trim(),
     dpsSerie: String(dpsSerie || '900').trim(),
     ambiente: Number(ambiente) === 1 ? 1 : 2,
-    emissao: candidate.dataEmissao || new Date(),
+    emissao,
     competenciaData: candidate.competenciaData,
     prestador: {
       cnpj: CONFIG.PRESTADOR.CNPJ_DIGITS,

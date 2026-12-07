@@ -191,6 +191,8 @@ async function runWorkerIssueOnce(args) {
     dpsSerie: res.dpsSerie,
     nfseNumero: res.nfseNumero,
     nfseChave: res.nfseChave,
+    errorCodes: res.errorCodes || null,
+    message: res.message || null,
     newRps: res.newRps ?? 0,
     newDps: res.newDps ?? 0,
     newNfse: res.newNfse ?? 0,
@@ -455,20 +457,38 @@ async function runLiveRestrictedValidation() {
     result.CHAVE_ACESSO = worker1.nfseChave;
     result.NFSE_NUMERO = worker1.nfseNumero;
 
-    // Consultas reais GET /nfse, HEAD /dps, GET /dps
+    // Consultas reais GET /nfse, HEAD /dps, GET /dps com retry curto contra consistência eventual pós-201
     const provider = createNationalIssuerProvider({
       environment: 'homologation',
       baseUrl: SEFIN_RESTRICTED_URL,
       certData
     });
 
-    const getRes = await provider.getNfse({ accessKey: worker1.nfseChave, certData });
+    const retryQuery = async (fn, isOk) => {
+      for (let i = 0; i < 3; i++) {
+        const r = await fn();
+        if (isOk(r)) return r;
+        if (i < 2) await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+      return await fn();
+    };
+
+    const getRes = await retryQuery(
+      () => provider.getNfse({ accessKey: worker1.nfseChave, certData }),
+      r => r && r.status === 'FOUND'
+    );
     if (getRes.status === 'FOUND') result.NATIONAL_RESTRICTED_REAL_GET_NFSE = 'PASS';
 
-    const headRes = await provider.headDps({ dpsId: worker1.dpsId, certData });
+    const headRes = await retryQuery(
+      () => provider.headDps({ dpsId: worker1.dpsId, certData }),
+      r => r && r.exists
+    );
     if (headRes.exists) result.NATIONAL_RESTRICTED_REAL_HEAD_DPS = 'PASS';
 
-    const getDpsRes = await provider.getDps({ dpsId: worker1.dpsId, certData });
+    const getDpsRes = await retryQuery(
+      () => provider.getDps({ dpsId: worker1.dpsId, certData }),
+      r => r && r.status === 'FOUND'
+    );
     if (getDpsRes.status === 'FOUND') result.NATIONAL_RESTRICTED_REAL_GET_DPS = 'PASS';
 
     console.log(`✓ Consultas reais PASS: GET /nfse=${result.NATIONAL_RESTRICTED_REAL_GET_NFSE}, HEAD /dps=${result.NATIONAL_RESTRICTED_REAL_HEAD_DPS}, GET /dps=${result.NATIONAL_RESTRICTED_REAL_GET_DPS}`);
