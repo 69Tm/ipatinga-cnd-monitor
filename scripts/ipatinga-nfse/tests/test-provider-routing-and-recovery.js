@@ -32,7 +32,7 @@ const nationalPost = buildNationalSubmitRequest({ dpsXml: '<DPS/>', baseUrl: 'ht
 assert.strictEqual(nationalPost.method, 'POST');
 assert.strictEqual(nationalPost.url, 'https://adn.nfse.gov.br/contribuintes/nfse');
 assert.strictEqual(nationalPost.tls.rejectUnauthorized, true);
-assert.strictEqual(buildNationalNfseReadRequest({ accessKey: 'key-25' }).method, 'GET');
+assert.strictEqual(buildNationalNfseReadRequest({ accessKey: '1'.repeat(50) }).method, 'GET');
 const canonicalDpsId = 'DPS313130723130240700010500901000000000000004';
 const dpsHead = buildNationalDpsReadRequest({ dpsId: canonicalDpsId, method: 'HEAD' });
 assert.strictEqual(dpsHead.method, 'HEAD');

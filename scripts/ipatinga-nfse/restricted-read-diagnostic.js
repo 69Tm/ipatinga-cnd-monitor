@@ -15,7 +15,7 @@ async function main() {
     let discoveredKey = '';
     for (const [method, resource] of [['HEAD', 'dps'], ['GET', 'dps'], ['GET', 'nfse']]) {
       try {
-        if (resource === 'nfse' && !/^\d{50}$/.test(discoveredKey)) throw new Error('DPS_KEY_UNAVAILABLE');
+        if (resource === 'nfse' && !/^[A-Z0-9]{50}$/.test(discoveredKey)) throw new Error('DPS_KEY_UNAVAILABLE');
         const suffix = resource === 'dps' ? `/dps/${dpsId.slice(3)}` : `/nfse/${discoveredKey}`;
         const res = await executeHttpRequest({ method, url: base + suffix, certData, timeout: 15000 });
         let codes = [], fields = [], descriptions = [], expectedLengths = [], returnedKeyLength = null;

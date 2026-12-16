@@ -236,6 +236,11 @@ async function run() {
   const xsdValidation = await validateNationalDpsAgainstOfficialXsd(builtHic.xml);
   assert.strictEqual(xsdValidation.valid, true, `DPS deve ser 100% válida contra XSD oficial v1.01: ${xsdValidation.errors.join('; ')}`);
   assert.strictEqual(xsdValidation.schemaFile, 'DPS_v1.01.xsd');
+  const alphanumericKey = 'A1B2' + '1234567890'.repeat(4) + '123456';
+  const alphaResponse = parseNationalSubmitResponse(JSON.stringify({ chaveAcesso: alphanumericKey }), 201);
+  assert.strictEqual(alphaResponse.chaveAcesso, alphanumericKey);
+  assert.ok(buildNationalNfseReadRequest({ accessKey: alphanumericKey }).url.endsWith('/nfse/' + alphanumericKey));
+  assert.throws(() => buildNationalNfseReadRequest({ accessKey: '123' }), /NATIONAL_NFSE_ACCESS_KEY_INVALID/);
 
   // =========================================================================
   // 7. ASSINATURA XMLDSIG FAIL-CLOSED

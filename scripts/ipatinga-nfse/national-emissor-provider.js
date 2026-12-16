@@ -433,7 +433,8 @@ function buildNationalSubmitRequest({ dpsXml, baseUrl = DEFAULT_SEFIN_PRODUCTION
 function buildNationalNfseReadRequest({ accessKey, baseUrl = DEFAULT_SEFIN_PRODUCTION_URL }) {
   if (!String(accessKey || '').trim()) throw new Error('NATIONAL_NFSE_ACCESS_KEY_REQUIRED');
   const normBase = normalizeBaseUrl(baseUrl);
-  const key = String(accessKey || '').replace(/\D/g, '');
+  const key = String(accessKey).trim().toUpperCase();
+  if (!/^[A-Z0-9]{50}$/.test(key)) throw new Error('NATIONAL_NFSE_ACCESS_KEY_INVALID');
   return {
     method: 'GET',
     url: `${normBase}/nfse/${key}`,
@@ -510,7 +511,7 @@ function parseNationalSubmitResponse(responseBody, statusCode) {
           status: 'ISSUED',
           statusCode,
           success: true,
-          chaveAcesso: String(json.chaveAcesso || '').replace(/\D/g, ''),
+          chaveAcesso: String(json.chaveAcesso || '').trim().toUpperCase(),
           nfseNumero: String(json.numero || nfseNumero || '').trim(),
           dhEmi: json.dataHoraGeracao || json.dhEmi || new Date().toISOString(),
           protocolo: String(json.protocolo || json.nProt || '').trim(),
@@ -550,7 +551,7 @@ function parseNationalSubmitResponse(responseBody, statusCode) {
     const nfseNode = parsed.NFSe || parsed.nfse || parsed.GerarNfseResposta?.ListaNfse?.CompNfse?.Nfse;
     if (nfseNode) {
       const infNfse = nfseNode.infNFSe || nfseNode.InfNfse || nfseNode;
-      const chaveAcesso = String(infNfse.chNFSe || infNfse['@_Id'] || '').replace(/\D/g, '');
+      const chaveAcesso = String(infNfse.chNFSe || infNfse['@_Id'] || '').trim().replace(/^NFS/i, '').toUpperCase();
       const numero = String(infNfse.nNFSe || infNfse.numero || '').trim();
       const dhEmi = String(infNfse.dhEmi || infNfse.dataEmissao || '').trim();
       const nProt = String(infNfse.nProt || infNfse.protocolo || '').trim();
