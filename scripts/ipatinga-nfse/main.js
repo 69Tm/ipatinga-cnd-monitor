@@ -287,6 +287,7 @@ async function main() {
       if (!requestId) throw new Error('REQUEST_ID_REQUIRED: reconcile_dps requer request_id.');
       if (dryRun) throw new Error('RECONCILE_DPS_DRY_RUN_UNSUPPORTED: Reconciliação pode atualizar o ledger; execução em dry-run bloqueada.');
       summary = await reconcileNationalDps({ environment, requestId, itemIndex, certData });
+      if (summary.status === 'QUERY_FAILED') summary.success = false;
     } else if (operation === 'fetch_document') {
       if (!certData || !certData.loaded || !certData.isValid) {
         throw new Error('CERT_PASSWORD_MISSING: fetch_document requer certificado A1 desbloqueado.');
