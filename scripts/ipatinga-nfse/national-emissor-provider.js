@@ -823,7 +823,7 @@ function createNationalIssuerProvider(options = {}) {
     // A existência do XML não comprova ausência de cancelamento: eventos são consultados separadamente.
     async getEvents({ accessKey, certData, timeout = 15000 }) {
       const req = buildNationalNfseReadRequest({ accessKey, baseUrl: effectiveBaseUrl });
-      const res = await transport({ method: 'GET', url: `${req.url}/eventos`, headers: req.headers, certData, timeout });
+      const res = await transport({ method: 'GET', url: `${effectiveBaseUrl}/NFSe/${String(accessKey).trim().toUpperCase()}/Eventos`, headers: req.headers, certData, timeout });
       return { statusCode: res.statusCode, body: res.body || '' };
     },
 

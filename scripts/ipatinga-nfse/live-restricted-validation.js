@@ -501,7 +501,8 @@ async function runLiveRestrictedValidation() {
       environment: 'homologation', certData
     }, { provider });
     result.NATIONAL_OFFICIAL_XML_IDENTITY = officialDoc.bytes.length > 0 ? 'PASS' : 'FAIL';
-    const eventResponse = await provider.getEvents({ accessKey: worker1.nfseChave, certData });
+    const adnProvider = createNationalIssuerProvider({ environment: 'homologation', baseUrl: ADN_RESTRICTED_URL });
+    const eventResponse = await adnProvider.getEvents({ accessKey: worker1.nfseChave, certData });
     let eventErrorCode = '';
     try { const body = JSON.parse(eventResponse.body); eventErrorCode = String(body.erro?.codigo || ''); } catch (_) {}
     result.NATIONAL_EVENTS_HTTP_STATUS = eventResponse.statusCode;

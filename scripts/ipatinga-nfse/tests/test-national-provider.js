@@ -328,7 +328,7 @@ async function run() {
         body: `<NFSe><infNFSe><chNFSe>31313071231302407000105000000000002726100000000000</chNFSe><nNFSe>27</nNFSe></infNFSe></NFSe>`
       };
     }
-    if (req.method === 'GET' && req.url.includes('/nfse/')) {
+    if (req.method === 'GET' && req.url.toLowerCase().includes('/nfse/')) {
       return {
         statusCode: 200,
         headers: { 'content-type': 'application/xml; charset=utf-8' },
@@ -380,7 +380,7 @@ async function run() {
   const eventsResponse = await providerWithMock.getEvents({ accessKey: submitRes.chaveAcesso, certData });
   assert.strictEqual(eventsResponse.statusCode, 200);
   assert.strictEqual(transportCalls.at(-1).method, 'GET');
-  assert.ok(transportCalls.at(-1).url.endsWith('/nfse/' + submitRes.chaveAcesso + '/eventos'));
+  assert.ok(transportCalls.at(-1).url.endsWith('/NFSe/' + submitRes.chaveAcesso + '/Eventos'));
 
   // Exact-once Timeout Recovery
   let failOnce = true;
