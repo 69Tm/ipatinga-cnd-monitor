@@ -2,11 +2,6 @@ name: Validação Real Produção Restrita Nacional (SEFIN/ADN)
 
 on:
   workflow_dispatch:
-    inputs:
-      read_only_diagnostic:
-        description: 'Consultar somente a DPS de homologação existente'
-        type: boolean
-        default: false
   push:
     branches: [main]
     paths:
@@ -47,7 +42,6 @@ jobs:
         run: node tests/test-national-provider.js
 
       - name: Executar Validação Real mTLS no Ambiente Oficial de Produção Restrita
-        if: ${{ !inputs.read_only_diagnostic }}
         working-directory: ./scripts/ipatinga-nfse
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -57,16 +51,6 @@ jobs:
           NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
           NATIONAL_PRODUCTION_WRITE_ENABLED: 'false'
         run: node live-restricted-validation.js
-
-      - name: Consultar DPS de homologação existente sem emitir
-        if: ${{ inputs.read_only_diagnostic }}
-        working-directory: ./scripts/ipatinga-nfse
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '16Dw9pUbpv_ViCP6a2MAgUbW1h37t3859' }}
-          NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
-          NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
-        run: node restricted-read-diagnostic.js
 
       - name: Upload Relatório de Validação Restrita
         if: always()
