@@ -16,13 +16,15 @@ async function main() {
     for (const [method, suffix] of [['HEAD', `/dps/${dpsId}`], ['GET', `/dps/${dpsId}`], ['GET', `/nfse/${key}`]]) {
       try {
         const res = await executeHttpRequest({ method, url: base + suffix, certData, timeout: 15000 });
-        let codes = [];
+        let codes = [], fields = [], descriptions = [];
         try {
           const parsed = JSON.parse(res.body || '{}');
+          fields = Object.keys(parsed);
           const errors = parsed.erros || parsed.Erros || [];
           codes = (Array.isArray(errors) ? errors : [errors]).map(e => e.codigo || e.Codigo).filter(Boolean);
+          descriptions = (Array.isArray(errors) ? errors : [errors]).map(e => e.descricao || e.Descricao || e.Complemento || e.complemento).filter(Boolean).map(s => String(s).replace(/[0-9]/g, '#').slice(0, 250));
         } catch (_) {}
-        console.log(JSON.stringify({ base, method, resource: suffix.split('/')[1], statusCode: res.statusCode, errorCodes: codes }));
+        console.log(JSON.stringify({ base, method, resource: suffix.split('/')[1], statusCode: res.statusCode, contentType: res.headers['content-type'], fields, errorCodes: codes, descriptions }));
       } catch (err) {
         console.log(JSON.stringify({ base, method, resource: suffix.split('/')[1], errorCode: err.code || 'REQUEST_FAILED' }));
       }
