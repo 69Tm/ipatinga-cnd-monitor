@@ -15,3 +15,19 @@ try {
     endpoint: parts.at(-1) === 'exec' ? 'exec' : parts.at(-1) === 'dev' ? 'dev' : 'other', anyVersionMatch: any ? any.version : null }));
 } catch (_) {}
 console.log('CALLBACK_DEPLOYMENT_CLASS=' + label);
+async function checkHmac() {
+  const secret = process.env.CALLBACK_PROBE_SECRET;
+  if (!secret || !value) return console.log('CALLBACK_HMAC_PROBE=NOT_CONFIGURED');
+  const { sendOfficialDocumentCallback } = require('./documents');
+  const bytes = Buffer.from('<probe/>');
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  try {
+    const response = await sendOfficialDocumentCallback({ callbackUrl: value, callbackSecret: secret, requestId: 'probe-nonexistent-do-not-issue', itemIndex: 1,
+      rpsNumero: '999999999999999', nfseNumero: '999999999999999', codigoVerificacao: 'PROBE', rawOfficialBytes: bytes, sha256: sha, fileName: 'probe.xml' });
+    const err = String(response?.body?.error || '');
+    const expected = err.includes('LEDGER_ENTRY_NOT_FOUND');
+    const invalid = err.includes('INVALID_HMAC_SIGNATURE');
+    console.log('CALLBACK_HMAC_PROBE=' + (expected ? 'AUTHENTICATED_NO_LEDGER_ENTRY' : invalid ? 'INVALID_HMAC' : 'OTHER_RESPONSE'));
+  } catch (_) { console.log('CALLBACK_HMAC_PROBE=REQUEST_FAILED'); }
+}
+checkHmac();

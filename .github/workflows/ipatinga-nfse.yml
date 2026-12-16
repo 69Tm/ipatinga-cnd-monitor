@@ -123,6 +123,7 @@ jobs:
         working-directory: ./scripts/ipatinga-nfse
         env:
           CALLBACK_PROBE_URL: ${{ secrets.NFSE_DOCUMENT_CALLBACK_URL || vars.NFSE_DOCUMENT_CALLBACK_URL }}
+          CALLBACK_PROBE_SECRET: ${{ secrets.NFSE_DOCUMENT_CALLBACK_SECRET }}
         run: node callback-deployment-probe.js
 
       - name: Upload Relatório de Execução como Artefato
