@@ -663,6 +663,63 @@ function extrairDadosOficiaisXmlNfse_(xmlContent) {
   };
 }
 
+// Arquivamento nacional separado: não libera rascunho enquanto eventos fiscais
+// e sincronização de Notas não forem confirmados.
+function arquivarXmlNacionalPendente_(ss, doc) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('NATIONAL_DOCUMENT_LOCK_UNAVAILABLE');
+  try { return arquivarXmlNacionalPendenteSobLock_(ss, doc); }
+  finally { lock.releaseLock(); }
+}
+
+function arquivarXmlNacionalPendenteSobLock_(ss, doc) {
+  const ledger = ss.getSheetByName('Ledger NFS-e Nacional');
+  if (!ledger) throw new Error('NATIONAL_LEDGER_MISSING');
+  const values = ledger.getDataRange().getValues();
+  const headers = (values[0] || []).map(h => String(h || '').trim().toLowerCase());
+  const fields = ['environment', 'request_id', 'item_index', 'status', 'nfse_numero', 'nfse_chave'];
+  const cols = fields.map(h => headers.indexOf(h));
+  if (cols.some(i => i < 0)) throw new Error('NATIONAL_LEDGER_HEADERS_INVALID');
+  const matches = values.slice(1).filter(row => String(row[cols[0]] || '').trim().toLowerCase() === 'production' &&
+    String(row[cols[1]] || '').trim() === doc.requestId && String(row[cols[2]] || '').trim() === doc.itemIndex);
+  if (matches.length !== 1) throw new Error('NATIONAL_LEDGER_ENTRY_NOT_UNIQUE');
+  const row = matches[0];
+  if (String(row[cols[3]] || '').trim() !== 'ISSUED' || String(row[cols[4]] || '').trim() !== doc.nfseNumero ||
+      String(row[cols[5]] || '').trim().toUpperCase() !== doc.accessKey) throw new Error('NATIONAL_LEDGER_IDENTITY_MISMATCH');
+
+  const sheet = obterAbaDocumentos_(ss);
+  const rows = sheet.getDataRange().getValues();
+  const matchesDoc = [];
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === doc.requestId && String(rows[i][1] || '').trim() === doc.itemIndex &&
+        String(rows[i][4] || '').trim() === 'NFSE_XML') matchesDoc.push(i);
+  }
+  if (matchesDoc.length > 1) throw new Error('NATIONAL_DOCUMENT_ENTRY_NOT_UNIQUE');
+  const index = matchesDoc.length ? matchesDoc[0] : -1;
+  if (index >= 0 && (String(rows[index][5] || '').trim() !== 'SEFIN_NACIONAL' ||
+      String(rows[index][3] || '').trim() !== doc.nfseNumero)) throw new Error('NATIONAL_DOCUMENT_ENTRY_CONFLICT');
+  if (index >= 0 && String(rows[index][8] || '').trim() === 'READY') throw new Error('NATIONAL_DOCUMENT_ALREADY_READY_REVIEW');
+  if (index >= 0 && String(rows[index][8] || '').trim() === 'ARCHIVED_PENDING_STATUS' && String(rows[index][6] || '').trim()) {
+    const previous = DriveApp.getFileById(String(rows[index][6]));
+    if (calcularSha256Blob_(previous.getBlob()) !== doc.sha256) throw new Error('NATIONAL_DOCUMENT_HASH_CONFLICT');
+    return { ok: true, status: 'ARCHIVED_PENDING_STATUS', drive_file_id: previous.getId(), sha256: doc.sha256, idempotent: true };
+  }
+  const folder = DriveApp.getFolderById(SYSTEM.CND_DRIVE_FOLDER_ID || '16Dw9pUbpv_ViCP6a2MAgUbW1h37t3859');
+  const files = folder.getFilesByName(doc.fileName);
+  let file = null;
+  while (files.hasNext()) {
+    const candidate = files.next();
+    if (calcularSha256Blob_(candidate.getBlob()) === doc.sha256) { file = candidate; break; }
+  }
+  if (!file) file = folder.createFile(Utilities.newBlob(doc.rawBytes, 'application/xml', doc.fileName));
+  if (calcularSha256Blob_(file.getBlob()) !== doc.sha256) throw new Error('SHA_DRIVE_MISMATCH');
+  const record = [doc.requestId, doc.itemIndex, '', doc.nfseNumero, 'NFSE_XML', 'SEFIN_NACIONAL', file.getId(), doc.sha256,
+    'ARCHIVED_PENDING_STATUS', new Date().toISOString(), 'Aguardando verificação de eventos e sincronização fiscal.'];
+  if (index >= 0) sheet.getRange(index + 1, 1, 1, 11).setValues([record]);
+  else sheet.appendRow(record);
+  return { ok: true, status: 'ARCHIVED_PENDING_STATUS', drive_file_id: file.getId(), sha256: doc.sha256, idempotent: false };
+}
+
 function processarCallbackDocumentoNfse_(e, payload, rawContent) {
   // 1. Obter Secret
   const secret = String(PropertiesService.getScriptProperties().getProperty(SYSTEM.NFSE_CALLBACK_SECRET_PROPERTY) || '').trim();
@@ -692,14 +749,17 @@ function processarCallbackDocumentoNfse_(e, payload, rawContent) {
   if (!timestamp || !nonce || !signature) {
     throw new Error('MISSING_HMAC_AUTH_FIELDS: timestamp, nonce ou signature ausentes.');
   }
-  if (!requestId || !rpsNumero || !nfseNumero || !xmlBase64 || !sha256Expected) {
+  if (!requestId || !nfseNumero || !xmlBase64 || !sha256Expected || (source === 'CONSULTAR_NFSE_POR_RPS' && !rpsNumero)) {
     throw new Error('INVALID_PAYLOAD: campos obrigatórios ausentes.');
   }
   if (tipo !== 'NFSE_XML') {
     throw new Error('INVALID_DOCUMENT_TYPE: tipo deve ser NFSE_XML.');
   }
-  if (source !== 'CONSULTAR_NFSE_POR_RPS') {
-    throw new Error('INVALID_DOCUMENT_SOURCE: source deve ser CONSULTAR_NFSE_POR_RPS.');
+  if (source !== 'CONSULTAR_NFSE_POR_RPS' && source !== 'SEFIN_NACIONAL') {
+    throw new Error('INVALID_DOCUMENT_SOURCE: origem não reconhecida.');
+  }
+  if (source === 'SEFIN_NACIONAL' && (rpsNumero || !/^[A-Z0-9]{50}$/.test(codigoVerificacao) || nfseStatusPayload !== 'PENDING_STATUS_CHECK')) {
+    throw new Error('NATIONAL_DOCUMENT_PAYLOAD_INVALID');
   }
 
   // 3. Decodificação Base64 e validação de SHA do XML
@@ -753,6 +813,11 @@ function processarCallbackDocumentoNfse_(e, payload, rawContent) {
 
   // 7. Validação de Domínio com o Ledger (aba RPS) via Header Mapping
   const ssNfse = abrirPlanilhaNfse_();
+  if (source === 'SEFIN_NACIONAL') {
+    return arquivarXmlNacionalPendente_(ssNfse, { requestId: requestId, itemIndex: itemIndex,
+      nfseNumero: nfseNumero, accessKey: codigoVerificacao, rawBytes: rawBytes,
+      sha256: sha256Expected, fileName: fileName });
+  }
   const sheetRps = ssNfse.getSheetByName('RPS');
   if (!sheetRps) {
     throw new Error('LEDGER_RPS_SHEET_MISSING: Aba RPS não encontrada.');

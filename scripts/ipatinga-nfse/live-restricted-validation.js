@@ -501,6 +501,13 @@ async function runLiveRestrictedValidation() {
       environment: 'homologation', certData
     }, { provider });
     result.NATIONAL_OFFICIAL_XML_IDENTITY = officialDoc.bytes.length > 0 ? 'PASS' : 'FAIL';
+    const adnProvider = createNationalIssuerProvider({ environment: 'homologation', baseUrl: ADN_RESTRICTED_URL });
+    const eventResponse = await adnProvider.getEvents({ accessKey: worker1.nfseChave, certData });
+    let eventErrorCode = '';
+    try { const body = JSON.parse(eventResponse.body); eventErrorCode = String(body.erro?.codigo || ''); } catch (_) {}
+    result.NATIONAL_EVENTS_HTTP_STATUS = eventResponse.statusCode;
+    result.NATIONAL_EVENTS_ERROR_CODE = eventErrorCode;
+    console.log(`Consulta de eventos restrita: HTTP ${eventResponse.statusCode}; código ${eventErrorCode || 'nenhum'}`);
 
     console.log(`✓ Consultas reais PASS: GET /nfse=${result.NATIONAL_RESTRICTED_REAL_GET_NFSE}, HEAD /dps=${result.NATIONAL_RESTRICTED_REAL_HEAD_DPS}, GET /dps=${result.NATIONAL_RESTRICTED_REAL_GET_DPS}`);
 
