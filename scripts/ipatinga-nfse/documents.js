@@ -225,8 +225,8 @@ async function fetchNationalOfficialDocument({ requestId, itemIndex = 1, environ
   const official = await (dependencies.readNationalOfficialNfse || readNationalOfficialNfse)({ entry, environment, certData }, dependencies);
   const fileName = `NFSE-${official.nfseNumero}-DEXMED-NACIONAL-OFFICIAL.xml`;
   if (dryRun) return { status: 'DRY_RUN_SUCCESS', requestId, itemIndex, environment, nfseNumero: official.nfseNumero, sha256: official.sha256, fileName, newProviderWrites: 0 };
-  const callbackUrl = dependencies.callbackUrl || process.env.NFSE_DOCUMENT_CALLBACK_URL || CONFIG.CALLBACK?.URL;
-  const callbackSecret = dependencies.callbackSecret || process.env.NFSE_DOCUMENT_CALLBACK_SECRET || CONFIG.CALLBACK?.SECRET;
+  const callbackUrl = dependencies.callbackUrl || process.env.NATIONAL_DOCUMENT_CALLBACK_URL;
+  const callbackSecret = dependencies.callbackSecret || process.env.NATIONAL_DOCUMENT_CALLBACK_SECRET;
   if (!callbackUrl || !callbackSecret) throw new Error('NATIONAL_DOCUMENT_CALLBACK_REQUIRED');
   const result = await (dependencies.sendOfficialDocumentCallback || sendOfficialDocumentCallback)({
     callbackUrl, callbackSecret, requestId, itemIndex, rpsNumero: '', nfseNumero: official.nfseNumero,

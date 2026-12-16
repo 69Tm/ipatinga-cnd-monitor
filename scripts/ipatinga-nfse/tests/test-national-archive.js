@@ -16,6 +16,18 @@ async function run() {
       assert.strictEqual(args.nfseStatus, 'PENDING_STATUS_CHECK'); return { body: { ok: true, status: 'ARCHIVED_PENDING_STATUS', drive_file_id: 'file1', sha256: sha } }; } };
   const result = await fetchNationalOfficialDocument({ requestId: 'req1', environment: 'production' }, deps);
   assert.strictEqual(result.status, 'ARCHIVED_PENDING_STATUS');
+  const prevLegacyUrl = process.env.NFSE_DOCUMENT_CALLBACK_URL, prevLegacySecret = process.env.NFSE_DOCUMENT_CALLBACK_SECRET;
+  const prevNationalUrl = process.env.NATIONAL_DOCUMENT_CALLBACK_URL, prevNationalSecret = process.env.NATIONAL_DOCUMENT_CALLBACK_SECRET;
+  try {
+    process.env.NFSE_DOCUMENT_CALLBACK_URL = 'https://legacy.invalid'; process.env.NFSE_DOCUMENT_CALLBACK_SECRET = 'legacy';
+    delete process.env.NATIONAL_DOCUMENT_CALLBACK_URL; delete process.env.NATIONAL_DOCUMENT_CALLBACK_SECRET;
+    await assert.rejects(() => fetchNationalOfficialDocument({ requestId: 'req1', environment: 'production' }, { ...deps, callbackUrl: '', callbackSecret: '' }), /NATIONAL_DOCUMENT_CALLBACK_REQUIRED/);
+  } finally {
+    for (const [name, value] of Object.entries({ NFSE_DOCUMENT_CALLBACK_URL: prevLegacyUrl, NFSE_DOCUMENT_CALLBACK_SECRET: prevLegacySecret,
+      NATIONAL_DOCUMENT_CALLBACK_URL: prevNationalUrl, NATIONAL_DOCUMENT_CALLBACK_SECRET: prevNationalSecret })) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
   await assert.rejects(() => fetchNationalOfficialDocument({ requestId: 'req1', environment: 'homologation' }, deps), /PRODUCTION_ONLY/);
   await assert.rejects(() => fetchNationalOfficialDocument({ requestId: 'unknown', environment: 'production' }, deps), /LEDGER_NOT_ISSUED/);
   let posted;
