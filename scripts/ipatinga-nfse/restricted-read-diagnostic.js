@@ -20,7 +20,7 @@ async function main() {
         try {
           const parsed = JSON.parse(res.body || '{}');
           fields = Object.keys(parsed);
-          const errors = parsed.erros || parsed.Erros || [];
+          const errors = parsed.erros || parsed.Erros || parsed.erro || parsed.Erro || [];
           codes = (Array.isArray(errors) ? errors : [errors]).map(e => e.codigo || e.Codigo).filter(Boolean);
           descriptions = (Array.isArray(errors) ? errors : [errors]).map(e => e.descricao || e.Descricao || e.Complemento || e.complemento).filter(Boolean).map(s => String(s).replace(/[0-9]/g, '#').slice(0, 250));
         } catch (_) {}
