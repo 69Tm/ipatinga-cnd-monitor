@@ -13,7 +13,8 @@ async function main() {
   let info = { statusCode: res.statusCode, bodyLength: res.body.length };
   try {
     const body = JSON.parse(res.body);
-    const error = body.erro || body.Erro || {};
+    const rawError = body.erro || body.Erro || body.erros || body.Erros || {};
+    const error = Array.isArray(rawError) ? rawError[0] || {} : rawError;
     info.fields = Object.keys(body);
     info.errorCode = String(error.codigo || error.Codigo || '');
     info.errorDescription = String(error.descricao || error.Descricao || '').replace(/[0-9]/g, '#').slice(0, 200);
