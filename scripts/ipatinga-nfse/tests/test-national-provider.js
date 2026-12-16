@@ -214,6 +214,11 @@ async function run() {
   };
 
   const builtHic = buildNationalDpsXml(hicCandidate);
+  assert.throws(() => buildNationalDpsXml({ ...hicCandidate, schemaVersion: '1.02' }), /NATIONAL_DESTINATION_REQUIRES_REVIEW/);
+  const v102 = buildNationalDpsXml({ ...hicCandidate, schemaVersion: '1.02', indDest: '0' });
+  assert.ok(v102.xml.includes('<indDest>0</indDest>'));
+  const v102Check = await validateNationalDpsAgainstOfficialXsd(v102.xml, '1.02');
+  assert.strictEqual(v102Check.valid, true, `DPS 1.02 deve validar no XSD oficial: ${v102Check.errors.join('; ')}`);
   assert.strictEqual(builtHic.dpsId, 'DPS313130723130240700010500001000000000000001');
   assert.ok(builtHic.xml.includes('<vServ>7700.00</vServ>'), 'DPS deve conter exatamente o valor 7700.00 (nunca 0.00)');
   assert.ok(builtHic.xml.includes('<xDescServ>SERVICOS MEDICOS DE PLANTAO HOSPITALAR SUS</xDescServ>'));
@@ -231,6 +236,11 @@ async function run() {
   const xsdValidation = await validateNationalDpsAgainstOfficialXsd(builtHic.xml);
   assert.strictEqual(xsdValidation.valid, true, `DPS deve ser 100% válida contra XSD oficial v1.01: ${xsdValidation.errors.join('; ')}`);
   assert.strictEqual(xsdValidation.schemaFile, 'DPS_v1.01.xsd');
+  const alphanumericKey = 'A1B2' + '1234567890'.repeat(4) + '123456';
+  const alphaResponse = parseNationalSubmitResponse(JSON.stringify({ chaveAcesso: alphanumericKey }), 201);
+  assert.strictEqual(alphaResponse.chaveAcesso, alphanumericKey);
+  assert.ok(buildNationalNfseReadRequest({ accessKey: alphanumericKey }).url.endsWith('/nfse/' + alphanumericKey));
+  assert.throws(() => buildNationalNfseReadRequest({ accessKey: '123' }), /NATIONAL_NFSE_ACCESS_KEY_INVALID/);
 
   // =========================================================================
   // 7. ASSINATURA XMLDSIG FAIL-CLOSED
@@ -281,6 +291,11 @@ async function run() {
   assert.strictEqual(allocated.status, NATIONAL_DPS_STATUS.ALLOCATED);
   // Garante que o ledger do RPS não foi sequer instanciado ou tocado
   assert.strictEqual(allocated.rps_numero, undefined);
+  const countBeforeUnsafeHead = mockDpsSheet.length;
+  await assert.rejects(() => allocateDpsAtomically({ environment: 'homologation', requestId: 'head-error', itemIndex: 1, checkProviderHead: true }, {
+    ...mockDependencies, provider: { headDps: async () => ({ exists: false, statusCode: 400 }) }, certData
+  }), /NATIONAL_DPS_AVAILABILITY_UNCONFIRMED/);
+  assert.strictEqual(mockDpsSheet.length, countBeforeUnsafeHead, 'Consulta inconclusiva não pode alocar DPS');
 
   // =========================================================================
   // 9. SIMULAÇÃO DE TRANSPORTE (UNIT MOCK) — CONTROLE DE CHAMADAS
@@ -342,6 +357,14 @@ async function run() {
   assert.strictEqual(transportCalls[0].url, `${DEFAULT_RESTRICTED_URL}/nfse`);
   const sentPayload = JSON.parse(transportCalls[0].body);
   assert.ok(sentPayload.dpsXmlGZipB64, 'POST /nfse deve conter dpsXmlGZipB64 compactado em Base64');
+
+  // A versão validada pelo transporte deve coincidir com a DPS enviada.
+  const provider102 = createNationalIssuerProvider({ environment: 'homologation', schemaVersion: '1.02', transport: mockTransport });
+  const result102 = await provider102.submit({ dpsXml: v102.xml, dpsId: v102.dpsId, certData });
+  assert.strictEqual(result102.status, 'ISSUED');
+  const callsBeforeMismatch = transportCalls.length;
+  await assert.rejects(() => provider102.submit({ dpsXml: builtHic.xml, dpsId: builtHic.dpsId, certData }), /NATIONAL_DPS_XSD_VALIDATION_FAILED/);
+  assert.strictEqual(transportCalls.length, callsBeforeMismatch, 'XML de versão incompatível não pode alcançar o transporte');
 
   // Consulta por HEAD e GET
   const headRes = await providerWithMock.headDps({ dpsId: builtHic.dpsId, certData });
@@ -876,8 +899,8 @@ async function run() {
       return { updatedRows: 1 };
     },
     provider: {
-      headDps: async () => ({ exists: true, chaveAcesso: '31313079999999999999999999999999999999999999', nfseNumero: '88' }),
-      getDps: async () => ({ status: 'FOUND', chaveAcesso: '31313079999999999999999999999999999999999999', nfseNumero: '88' })
+      headDps: async () => ({ exists: true, statusCode: 200 }),
+      getDps: async () => ({ status: 'FOUND', chaveAcesso: 'A'.repeat(50), nfseNumero: '88' })
     }
   };
 
@@ -892,6 +915,31 @@ async function run() {
   assert.strictEqual(timeoutReconcileResult.recoveredViaDpsQuery, true);
   assert.strictEqual(timeoutReconcileResult.nfseNumero, '88');
   assert.strictEqual(sheetUpdatedToIssued, true);
+  const inconclusive = await reconcileNationalDps({ environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData }, {
+    ...timeoutDeps, provider: { headDps: async () => ({ exists: false, statusCode: 400 }) },
+    updateSheetValues: async () => { throw new Error('Não deve atualizar estado para consulta inconclusiva'); }
+  });
+  assert.strictEqual(inconclusive.status, 'QUERY_FAILED');
+  const notFound = await reconcileNationalDps({ environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData }, {
+    ...timeoutDeps, provider: { headDps: async () => ({ exists: false, statusCode: 404 }) }
+  });
+  assert.strictEqual(notFound.status, 'DPS_NOT_FOUND_CONFIRMED');
+  const noResend = await issueNationalDemandItem({
+    environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData,
+    dependencies: { ...timeoutDeps, provider: { headDps: async () => ({ exists: false, statusCode: 404 }) },
+      updateSheetValues: async () => { throw new Error('Replay ambíguo não deve alterar o ledger'); } }
+  });
+  assert.strictEqual(noResend.status, 'RECONCILIATION_REQUIRED');
+  assert.strictEqual(noResend.newProviderWrites, 0);
+  const submittingSheet = [timeoutSheet[0], [...timeoutSheet[1]]];
+  submittingSheet[1][6] = 'SUBMITTING';
+  const inFlight = await issueNationalDemandItem({
+    environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData,
+    dependencies: { ...timeoutDeps, readSheetValues: async () => submittingSheet,
+      provider: { headDps: async () => ({ exists: false, statusCode: 404 }) } }
+  });
+  assert.strictEqual(inFlight.status, 'RECONCILIATION_REQUIRED');
+  assert.strictEqual(inFlight.newProviderWrites, 0);
   console.log('   ✓ TIMEOUT RECOVERY PASS: Reconciliado para ISSUED sem RPS e sem novo POST');
 
   console.log('✓ test-national-provider.js PASSED (GATE 1, GATE 2 & GATE 3 VERIFIED: Canonical Ledger 27 cols, DPS Concurrency, PGDAS-D Rates Fail-Closed, Exactly-Once Replay & Timeout Recovery)');

@@ -32,8 +32,12 @@ const nationalPost = buildNationalSubmitRequest({ dpsXml: '<DPS/>', baseUrl: 'ht
 assert.strictEqual(nationalPost.method, 'POST');
 assert.strictEqual(nationalPost.url, 'https://adn.nfse.gov.br/contribuintes/nfse');
 assert.strictEqual(nationalPost.tls.rejectUnauthorized, true);
-assert.strictEqual(buildNationalNfseReadRequest({ accessKey: 'key-25' }).method, 'GET');
-assert.strictEqual(buildNationalDpsReadRequest({ dpsId: 'DPS-id', method: 'HEAD' }).method, 'HEAD');
+assert.strictEqual(buildNationalNfseReadRequest({ accessKey: '1'.repeat(50) }).method, 'GET');
+const canonicalDpsId = 'DPS313130723130240700010500901000000000000004';
+const dpsHead = buildNationalDpsReadRequest({ dpsId: canonicalDpsId, method: 'HEAD' });
+assert.strictEqual(dpsHead.method, 'HEAD');
+assert.ok(dpsHead.url.endsWith('/dps/' + canonicalDpsId.slice(3)));
+assert.throws(() => buildNationalDpsReadRequest({ dpsId: 'DPS-id' }), /NATIONAL_DPS_ID_INVALID/);
 await assert.rejects(() => createNationalIssuerProvider().submit({ dpsXml: '' }), /NATIONAL_DPS_XML_REQUIRED/);
 assert.throws(() => buildNationalSubmitRequest({ dpsXml: '<DPS/>', baseUrl: 'http://unsafe.example' }), /HTTPS_REQUIRED/);
 let legacyCalls = 0;

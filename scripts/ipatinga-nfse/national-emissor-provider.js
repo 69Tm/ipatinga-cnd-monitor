@@ -100,8 +100,15 @@ function buildNationalDpsXml({
   servico,
   valores,
   certData = null,
-  id = null
+  id = null,
+  schemaVersion = '1.01',
+  indDest = null
 }) {
+  if (!['1.01', '1.02'].includes(schemaVersion)) throw new Error('NATIONAL_SCHEMA_VERSION_UNSUPPORTED');
+  // No 1.02 o destinatário é dado fiscal explícito; não inferir a relação com o tomador.
+  if (schemaVersion === '1.02' && String(indDest) !== '0') {
+    throw new Error('NATIONAL_DESTINATION_REQUIRES_REVIEW: informe indDest=0 quando o destinatário for o próprio tomador; outros casos exigem dados do destinatário.');
+  }
   // Validações estritas de dados obrigatórios — FAIL-CLOSED
   if (!dpsNumero) {
     throw new Error('NATIONAL_DPS_DATA_INCOMPLETE: dpsNumero é obrigatório.');
@@ -223,7 +230,7 @@ function buildNationalDpsXml({
   const prestNomeTag = '';
 
   let xml = `<?xml version="1.0" encoding="utf-8"?>
-<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="${schemaVersion}">
   <infDPS Id="${idStr}">
     <tpAmb>${ambiente}</tpAmb>
     <dhEmi>${dhEmi}</dhEmi>
@@ -254,7 +261,7 @@ function buildNationalDpsXml({
         <nro>${escapeXml(tomaNro)}</nro>
         <xBairro>${escapeXml(tomaBairro)}</xBairro>
       </end>
-    </toma>
+    </toma>${schemaVersion === '1.02' ? '\n    <indDest>0</indDest>' : ''}
     <serv>
       <locPrest>
         <cLocPrestacao>${locPrestMun}</cLocPrestacao>
@@ -317,7 +324,9 @@ function buildNationalDpsPayloadFromCandidate({
   dpsSerie = '900',
   ambiente = 2,
   certData = null,
-  discriminacaoOverride = null
+  discriminacaoOverride = null,
+  schemaVersion = '1.01',
+  indDest = null
 }) {
   if (!candidate) {
     throw new Error('NATIONAL_DPS_DATA_INCOMPLETE: candidate é obrigatório.');
@@ -335,6 +344,8 @@ function buildNationalDpsPayloadFromCandidate({
     dpsNumero: String(dpsNumero || '').trim(),
     dpsSerie: String(dpsSerie || '900').trim(),
     ambiente: Number(ambiente) === 1 ? 1 : 2,
+    schemaVersion,
+    indDest,
     emissao,
     competenciaData: candidate.competenciaData,
     prestador: {
@@ -422,7 +433,8 @@ function buildNationalSubmitRequest({ dpsXml, baseUrl = DEFAULT_SEFIN_PRODUCTION
 function buildNationalNfseReadRequest({ accessKey, baseUrl = DEFAULT_SEFIN_PRODUCTION_URL }) {
   if (!String(accessKey || '').trim()) throw new Error('NATIONAL_NFSE_ACCESS_KEY_REQUIRED');
   const normBase = normalizeBaseUrl(baseUrl);
-  const key = String(accessKey || '').replace(/\D/g, '');
+  const key = String(accessKey).trim().toUpperCase();
+  if (!/^[A-Z0-9]{50}$/.test(key)) throw new Error('NATIONAL_NFSE_ACCESS_KEY_INVALID');
   return {
     method: 'GET',
     url: `${normBase}/nfse/${key}`,
@@ -436,9 +448,12 @@ function buildNationalNfseReadRequest({ accessKey, baseUrl = DEFAULT_SEFIN_PRODU
 function buildNationalDpsReadRequest({ dpsId, method = 'GET', baseUrl = DEFAULT_SEFIN_PRODUCTION_URL }) {
   if (!String(dpsId || '').trim()) throw new Error('NATIONAL_DPS_ID_REQUIRED');
   const normBase = normalizeBaseUrl(baseUrl);
+  const canonicalId = String(dpsId).trim();
+  const numericId = canonicalId.startsWith('DPS') ? canonicalId.slice(3) : canonicalId;
+  if (!/^\d{42}$/.test(numericId)) throw new Error('NATIONAL_DPS_ID_INVALID');
   return {
     method: String(method).toUpperCase(),
-    url: `${normBase}/dps/${dpsId}`,
+    url: `${normBase}/dps/${numericId}`,
     headers: {
       'Accept': 'application/json, application/xml, text/xml'
     },
@@ -496,7 +511,7 @@ function parseNationalSubmitResponse(responseBody, statusCode) {
           status: 'ISSUED',
           statusCode,
           success: true,
-          chaveAcesso: String(json.chaveAcesso || '').replace(/\D/g, ''),
+          chaveAcesso: String(json.chaveAcesso || '').trim().toUpperCase(),
           nfseNumero: String(json.numero || nfseNumero || '').trim(),
           dhEmi: json.dataHoraGeracao || json.dhEmi || new Date().toISOString(),
           protocolo: String(json.protocolo || json.nProt || '').trim(),
@@ -536,7 +551,7 @@ function parseNationalSubmitResponse(responseBody, statusCode) {
     const nfseNode = parsed.NFSe || parsed.nfse || parsed.GerarNfseResposta?.ListaNfse?.CompNfse?.Nfse;
     if (nfseNode) {
       const infNfse = nfseNode.infNFSe || nfseNode.InfNfse || nfseNode;
-      const chaveAcesso = String(infNfse.chNFSe || infNfse['@_Id'] || '').replace(/\D/g, '');
+      const chaveAcesso = String(infNfse.chNFSe || infNfse['@_Id'] || '').trim().replace(/^NFS/i, '').toUpperCase();
       const numero = String(infNfse.nNFSe || infNfse.numero || '').trim();
       const dhEmi = String(infNfse.dhEmi || infNfse.dataEmissao || '').trim();
       const nProt = String(infNfse.nProt || infNfse.protocolo || '').trim();
@@ -672,6 +687,8 @@ function executeHttpRequest({ method, url, headers = {}, body = null, certData =
  */
 function createNationalIssuerProvider(options = {}) {
   const environment = options.environment || 'production';
+  const schemaVersion = options.schemaVersion || '1.01';
+  if (!['1.01', '1.02'].includes(schemaVersion)) throw new Error('NATIONAL_SCHEMA_VERSION_UNSUPPORTED');
   const effectiveBaseUrl = normalizeBaseUrl(options.baseUrl, environment);
   const dependencies = options.dependencies || {};
   const transport = options.transport || dependencies.transport || dependencies.executeHttpRequest || executeHttpRequest;
@@ -699,7 +716,7 @@ function createNationalIssuerProvider(options = {}) {
       }
 
       // Validação XSD prévia ao envio — FAIL-CLOSED
-      const xsdCheck = await validateNationalDpsAgainstOfficialXsd(dpsXml);
+      const xsdCheck = await validateNationalDpsAgainstOfficialXsd(dpsXml, schemaVersion);
       if (!xsdCheck.valid) {
         throw new Error(`NATIONAL_DPS_XSD_VALIDATION_FAILED: ${xsdCheck.errors.join('; ')}`);
       }

@@ -106,8 +106,15 @@ async function validateXmlAgainstOfficialXsd(xmlString, rootElementName = 'Gerar
 /**
  * Validação XSD oficial da DPS Nacional v1.01 (SEFIN/ADN)
  */
-async function validateNationalDpsAgainstOfficialXsd(xmlString) {
-  const schemas = loadNationalSchemas();
+async function validateNationalDpsAgainstOfficialXsd(xmlString, version = '1.01') {
+  if (!['1.01', '1.02'].includes(version)) throw new Error('NATIONAL_SCHEMA_VERSION_UNSUPPORTED');
+  const dir = path.join(__dirname, 'schemas', 'national-v1.02');
+  const schemas = version === '1.01' ? loadNationalSchemas() : {
+    dps: fs.readFileSync(path.join(dir, 'DPS_v1.02.xsd'), 'utf8'),
+    complexos: fs.readFileSync(path.join(dir, 'tiposComplexos_v1.02.xsd'), 'utf8'),
+    simples: fs.readFileSync(path.join(dir, 'tiposSimples_v1.02.xsd'), 'utf8').replace('value="^0{0,4}\\d{1,5}$"', 'value="0{0,4}\\d{1,5}"'),
+    xmldsig: fs.readFileSync(path.join(dir, 'xmldsig-core-schema.xsd'), 'utf8')
+  };
 
   try {
     const res = await validateXML({
@@ -119,17 +126,17 @@ async function validateNationalDpsAgainstOfficialXsd(xmlString) {
       ],
       schema: [
         {
-          fileName: 'DPS_v1.01.xsd',
+          fileName: `DPS_v${version}.xsd`,
           contents: schemas.dps
         }
       ],
       preload: [
         {
-          fileName: 'tiposComplexos_v1.01.xsd',
+          fileName: `tiposComplexos_v${version}.xsd`,
           contents: schemas.complexos
         },
         {
-          fileName: 'tiposSimples_v1.01.xsd',
+          fileName: `tiposSimples_v${version}.xsd`,
           contents: schemas.simples
         },
         {
@@ -143,7 +150,7 @@ async function validateNationalDpsAgainstOfficialXsd(xmlString) {
       valid: res.valid,
       errors: res.errors.map(e => e.message || e.rawMessage || String(e)),
       rawOutput: res.rawOutput,
-      schemaFile: 'DPS_v1.01.xsd',
+      schemaFile: `DPS_v${version}.xsd`,
       engine: 'xmllint-wasm (libxml2 W3C XML Schema 1.0)'
     };
   } catch (err) {
@@ -151,7 +158,7 @@ async function validateNationalDpsAgainstOfficialXsd(xmlString) {
       valid: false,
       errors: [err.message],
       rawOutput: err.message,
-      schemaFile: 'DPS_v1.01.xsd',
+      schemaFile: `DPS_v${version}.xsd`,
       engine: 'xmllint-wasm (libxml2 W3C XML Schema 1.0)'
     };
   }
