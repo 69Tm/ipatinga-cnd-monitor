@@ -820,6 +820,13 @@ function createNationalIssuerProvider(options = {}) {
       return { status: 'QUERY_ERROR', accessKey, statusCode: res.statusCode, body: res.body };
     },
 
+    // A existência do XML não comprova ausência de cancelamento: eventos são consultados separadamente.
+    async getEvents({ accessKey, certData, timeout = 15000 }) {
+      const req = buildNationalNfseReadRequest({ accessKey, baseUrl: effectiveBaseUrl });
+      const res = await transport({ method: 'GET', url: `${req.url}/eventos`, headers: req.headers, certData, timeout });
+      return { statusCode: res.statusCode, body: res.body || '' };
+    },
+
     /**
      * Consulta NFS-e pelo ID da DPS (GET /dps/{id})
      */
