@@ -9,7 +9,7 @@ const { formatDateBr } = require('./validators');
 const { inspectWsdl } = require('./wsdl');
 const { syncNfse } = require('./sync');
 const { handlePrepare } = require('./prepare');
-const { issueNfse, reconcileRps, probeProviderHealth, runAutoRecoveryBatch } = require('./issue');
+const { issueNfse, reconcileRps, reconcileNationalDps, probeProviderHealth, runAutoRecoveryBatch } = require('./issue');
 const { fetchOfficialNfseDocument } = require('./documents');
 const { runHistoricalAnalysis } = require('./patterns');
 const { loadLedger, RPS_STATUS } = require('./ledger');
@@ -235,7 +235,7 @@ async function main() {
     let summary = {};
     let certData = null;
 
-    if (['sync', 'issue', 'reconcile_rps', 'provider_health', 'auto_recovery', 'fetch_document'].includes(operation)) {
+    if (['sync', 'issue', 'reconcile_rps', 'reconcile_dps', 'provider_health', 'auto_recovery', 'fetch_document'].includes(operation)) {
       const certPassword = process.env.NFE_CERT_PASSWORD || CONFIG.CERT.PASSWORD;
       if (certPassword) {
         try {
@@ -282,6 +282,12 @@ async function main() {
         rpsNumero: fromNumber,
         certData
       });
+    } else if (operation === 'reconcile_dps') {
+      if (!certData || !certData.loaded || !certData.isValid) throw new Error('CERT_INVALID: Reconciliação nacional requer certificado A1 válido.');
+      if (!requestId) throw new Error('REQUEST_ID_REQUIRED: reconcile_dps requer request_id.');
+      if (dryRun) throw new Error('RECONCILE_DPS_DRY_RUN_UNSUPPORTED: Reconciliação pode atualizar o ledger; execução em dry-run bloqueada.');
+      summary = await reconcileNationalDps({ environment, requestId, itemIndex, certData });
+      if (summary.status === 'QUERY_FAILED') summary.success = false;
     } else if (operation === 'fetch_document') {
       if (!certData || !certData.loaded || !certData.isValid) {
         throw new Error('CERT_PASSWORD_MISSING: fetch_document requer certificado A1 desbloqueado.');

@@ -27,6 +27,7 @@ const {
 } = require('./national-emissor-provider');
 const { buildControlledCandidate } = require('./prepare');
 const { validateNationalDpsAgainstOfficialXsd } = require('./xsd-validator');
+const { readNationalOfficialNfse } = require('./national-document');
 const { getSheetsClient } = require('./google');
 const {
   CANONICAL_NATIONAL_LEDGER_HEADERS,
@@ -495,6 +496,12 @@ async function runLiveRestrictedValidation() {
     );
     if (getDpsRes.status === 'FOUND') result.NATIONAL_RESTRICTED_REAL_GET_DPS = 'PASS';
 
+    const officialDoc = await readNationalOfficialNfse({
+      entry: { status: 'ISSUED', nfse_chave: worker1.nfseChave, nfse_numero: worker1.nfseNumero, dps_id: worker1.dpsId },
+      environment: 'homologation', certData
+    }, { provider });
+    result.NATIONAL_OFFICIAL_XML_IDENTITY = officialDoc.bytes.length > 0 ? 'PASS' : 'FAIL';
+
     console.log(`✓ Consultas reais PASS: GET /nfse=${result.NATIONAL_RESTRICTED_REAL_GET_NFSE}, HEAD /dps=${result.NATIONAL_RESTRICTED_REAL_HEAD_DPS}, GET /dps=${result.NATIONAL_RESTRICTED_REAL_GET_DPS}`);
 
     // [6/7] GATE 2 — Execução B (Processo Node Independente 2) -> Replay Idempotente Relendo Google Sheets Real
@@ -543,6 +550,7 @@ async function runLiveRestrictedValidation() {
       result.NATIONAL_RESTRICTED_REAL_MTLS === 'PASS' &&
       result.DPS_BUILD_V102 === 'PASS' &&
       result.DPS_XSD_VALIDATION === 'PASS' &&
+      result.NATIONAL_OFFICIAL_XML_IDENTITY === 'PASS' &&
       result.DPS_XMLDSIG_VERIFY === 'PASS' &&
       result.NATIONAL_RESTRICTED_REAL_POST === 'PASS' &&
       result.NATIONAL_RESTRICTED_REAL_GET_NFSE === 'PASS' &&
