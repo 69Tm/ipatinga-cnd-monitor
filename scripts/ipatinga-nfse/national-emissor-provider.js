@@ -823,6 +823,11 @@ function createNationalIssuerProvider(options = {}) {
     // A existência do XML não comprova ausência de cancelamento: eventos são consultados separadamente.
     async getEvents({ accessKey, certData, timeout = 15000 }) {
       const req = buildNationalNfseReadRequest({ accessKey, baseUrl: effectiveBaseUrl });
+      const target = new URL(effectiveBaseUrl);
+      if (!['adn.nfse.gov.br', 'adn.producaorestrita.nfse.gov.br'].includes(target.hostname) || target.pathname !== '/contribuintes') {
+        throw new Error('NATIONAL_EVENTS_ADN_CONTRIBUTOR_ENDPOINT_REQUIRED');
+      }
+      if ((environment === 'production') !== (target.hostname === 'adn.nfse.gov.br')) throw new Error('NATIONAL_EVENTS_ENVIRONMENT_MISMATCH');
       const res = await transport({ method: 'GET', url: `${effectiveBaseUrl}/NFSe/${String(accessKey).trim().toUpperCase()}/Eventos`, headers: req.headers, certData, timeout });
       return { statusCode: res.statusCode, body: res.body || '' };
     },

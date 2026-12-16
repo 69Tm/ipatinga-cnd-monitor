@@ -377,7 +377,9 @@ async function run() {
   const getNfseRes = await providerWithMock.getNfse({ accessKey: submitRes.chaveAcesso, certData });
   assert.strictEqual(getNfseRes.status, 'FOUND');
 
-  const eventsResponse = await providerWithMock.getEvents({ accessKey: submitRes.chaveAcesso, certData });
+  await assert.rejects(() => providerWithMock.getEvents({ accessKey: submitRes.chaveAcesso, certData }), /ADN_CONTRIBUTOR_ENDPOINT_REQUIRED/);
+  const adnProvider = createNationalIssuerProvider({ environment: 'homologation', baseUrl: 'https://adn.producaorestrita.nfse.gov.br/contribuintes', transport: mockTransport });
+  const eventsResponse = await adnProvider.getEvents({ accessKey: submitRes.chaveAcesso, certData });
   assert.strictEqual(eventsResponse.statusCode, 200);
   assert.strictEqual(transportCalls.at(-1).method, 'GET');
   assert.ok(transportCalls.at(-1).url.endsWith('/NFSe/' + submitRes.chaveAcesso + '/Eventos'));

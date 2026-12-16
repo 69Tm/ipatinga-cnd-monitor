@@ -20,6 +20,7 @@ on:
           - reconcile_dps
           - issue
           - fetch_document
+          - fetch_national_document
       sync_mode:
         description: 'Modo de sincronização de notas'
         required: true

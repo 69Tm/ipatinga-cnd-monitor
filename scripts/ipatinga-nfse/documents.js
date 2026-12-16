@@ -13,6 +13,8 @@ const { upsertNotas } = require('./sheets');
 const { buildCabecalho, parseConsultarNfseResposta } = require('./abrasf');
 const { callSoapOperation } = require('./soap');
 const { buildConsultarNfsePorRpsEnvio } = require('./issue');
+const { loadNationalLedger, findNationalLedgerEntry } = require('./national-ledger');
+const { readNationalOfficialNfse } = require('./national-document');
 
 function persistOfficialRecoveryArtifact({ buffer, fileName, metadata }) {
   if (process.env.GITHUB_ACTIONS !== 'true') return null;
@@ -133,7 +135,8 @@ async function sendOfficialDocumentCallback({
   fileName,
   nfseStatus = 'NORMAL',
   nfseCanceladaAt = '',
-  codigoCancelamento = ''
+  codigoCancelamento = '',
+  source = 'CONSULTAR_NFSE_POR_RPS'
 }, dependencies = {}) {
   if (!callbackUrl || !callbackSecret) {
     throw new Error('CALLBACK_CONFIG_MISSING: callbackUrl ou callbackSecret não fornecido.');
@@ -154,7 +157,7 @@ async function sendOfficialDocumentCallback({
     nfseNumero,
     codigoVerificacao,
     tipo: 'NFSE_XML',
-    source: 'CONSULTAR_NFSE_POR_RPS',
+    source,
     sha256,
     fileName,
     xmlBytesSha256,
@@ -169,11 +172,11 @@ async function sendOfficialDocumentCallback({
     action: 'nfse_document_callback',
     request_id: String(requestId),
     item_index: String(itemIndex),
-    rps_numero: String(rpsNumero),
+    rps_numero: String(rpsNumero || ''),
     nfse_numero: String(nfseNumero),
     codigo_verificacao: String(codigoVerificacao),
     tipo: 'NFSE_XML',
-    source: 'CONSULTAR_NFSE_POR_RPS',
+    source,
     sha256: String(sha256).toLowerCase(),
     file_name: fileName,
     xml_base64: xmlBase64,
@@ -209,6 +212,32 @@ async function sendOfficialDocumentCallback({
     statusCode: httpRes.statusCode,
     body: resBody
   };
+}
+
+// Arquiva somente o XML oficial nacional já identificado no ledger. A verificação
+// de eventos e a liberação de rascunho são etapas independentes e permanecem pendentes.
+async function fetchNationalOfficialDocument({ requestId, itemIndex = 1, environment = 'production', certData, dryRun = false }, dependencies = {}) {
+  if (!requestId) throw new Error('REQUEST_ID_REQUIRED');
+  if (environment !== 'production') throw new Error('NATIONAL_DOCUMENT_ARCHIVE_PRODUCTION_ONLY');
+  const entries = await (dependencies.loadNationalLedger || loadNationalLedger)(dependencies);
+  const entry = findNationalLedgerEntry(entries, { environment, requestId, itemIndex });
+  if (!entry || entry.status !== 'ISSUED') throw new Error('NATIONAL_DOCUMENT_LEDGER_NOT_ISSUED');
+  const official = await (dependencies.readNationalOfficialNfse || readNationalOfficialNfse)({ entry, environment, certData }, dependencies);
+  const fileName = `NFSE-${official.nfseNumero}-DEXMED-NACIONAL-OFFICIAL.xml`;
+  if (dryRun) return { status: 'DRY_RUN_SUCCESS', requestId, itemIndex, environment, nfseNumero: official.nfseNumero, sha256: official.sha256, fileName, newProviderWrites: 0 };
+  const callbackUrl = dependencies.callbackUrl || process.env.NFSE_DOCUMENT_CALLBACK_URL || CONFIG.CALLBACK?.URL;
+  const callbackSecret = dependencies.callbackSecret || process.env.NFSE_DOCUMENT_CALLBACK_SECRET || CONFIG.CALLBACK?.SECRET;
+  if (!callbackUrl || !callbackSecret) throw new Error('NATIONAL_DOCUMENT_CALLBACK_REQUIRED');
+  const result = await (dependencies.sendOfficialDocumentCallback || sendOfficialDocumentCallback)({
+    callbackUrl, callbackSecret, requestId, itemIndex, rpsNumero: '', nfseNumero: official.nfseNumero,
+    codigoVerificacao: official.accessKey, rawOfficialBytes: official.bytes, sha256: official.sha256,
+    fileName, source: 'SEFIN_NACIONAL', nfseStatus: 'PENDING_STATUS_CHECK'
+  }, dependencies);
+  if (!result?.body?.ok || result.body.status !== 'ARCHIVED_PENDING_STATUS' || !result.body.drive_file_id || result.body.sha256 !== official.sha256) {
+    throw new Error('NATIONAL_DOCUMENT_CALLBACK_INVALID_RESPONSE');
+  }
+  return { status: 'ARCHIVED_PENDING_STATUS', requestId, itemIndex, environment, nfseNumero: official.nfseNumero,
+    driveFileId: result.body.drive_file_id, sha256: official.sha256, newProviderWrites: 0 };
 }
 
 /**
@@ -611,6 +640,7 @@ module.exports = {
   buildCanonicalHmacString,
   ensureDocumentosSheet,
   fetchOfficialNfseDocument,
+  fetchNationalOfficialDocument,
   sendOfficialDocumentCallback,
   persistOfficialRecoveryArtifact
 };

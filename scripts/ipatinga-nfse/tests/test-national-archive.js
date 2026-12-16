@@ -1,0 +1,64 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+const { fetchNationalOfficialDocument, sendOfficialDocumentCallback } = require('../documents');
+
+async function run() {
+  const key = 'A1B2' + '1'.repeat(46), bytes = Buffer.from('<NFSe/>');
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  const entry = { environment: 'production', request_id: 'req1', item_index: '1', status: 'ISSUED', nfse_numero: '7', nfse_chave: key };
+  const deps = { loadNationalLedger: async () => [entry], callbackUrl: 'https://example.invalid', callbackSecret: 'test',
+    readNationalOfficialNfse: async () => ({ bytes, sha256: sha, nfseNumero: '7', accessKey: key }),
+    sendOfficialDocumentCallback: async args => { assert.strictEqual(args.rpsNumero, ''); assert.strictEqual(args.source, 'SEFIN_NACIONAL');
+      assert.strictEqual(args.nfseStatus, 'PENDING_STATUS_CHECK'); return { body: { ok: true, status: 'ARCHIVED_PENDING_STATUS', drive_file_id: 'file1', sha256: sha } }; } };
+  const result = await fetchNationalOfficialDocument({ requestId: 'req1', environment: 'production' }, deps);
+  assert.strictEqual(result.status, 'ARCHIVED_PENDING_STATUS');
+  await assert.rejects(() => fetchNationalOfficialDocument({ requestId: 'req1', environment: 'homologation' }, deps), /PRODUCTION_ONLY/);
+  await assert.rejects(() => fetchNationalOfficialDocument({ requestId: 'unknown', environment: 'production' }, deps), /LEDGER_NOT_ISSUED/);
+  let posted;
+  await sendOfficialDocumentCallback({ callbackUrl: 'https://example.invalid', callbackSecret: 'test', requestId: 'req1', itemIndex: 1,
+    rpsNumero: '', nfseNumero: '7', codigoVerificacao: key, rawOfficialBytes: bytes, sha256: sha, fileName: 'nfse.xml',
+    source: 'SEFIN_NACIONAL', nfseStatus: 'PENDING_STATUS_CHECK' }, { httpPost: async p => { posted = p; return {}; } });
+  assert.strictEqual(posted.payload.source, 'SEFIN_NACIONAL');
+  assert.strictEqual(posted.payload.rps_numero, '');
+  assert.strictEqual(posted.payload.signature, crypto.createHmac('sha256', 'test').update(posted.canonicalString).digest('hex'));
+
+  const rows = [['request_id','item_index','rps_numero','nfse_numero','tipo','source','drive_file_id','sha256','status','created_at','error']];
+  const ledgerRows = [['environment','request_id','item_index','status','nfse_numero','nfse_chave'], ['production','req1','1','ISSUED','7',key]];
+  const file = { getId: () => 'file1', getBlob: () => bytes };
+  const sheet = { getDataRange: () => ({ getValues: () => rows }), appendRow: r => rows.push(r), getRange: (r) => ({ setValues: vs => { rows[r-1] = vs[0]; } }) };
+  const ss = { getSheetByName: n => n === 'Ledger NFS-e Nacional' ? { getDataRange: () => ({ getValues: () => ledgerRows }) } : null };
+  const source = fs.readFileSync(path.resolve(__dirname, '../../../apps-script/Codigo_v3.4.3_patched.gs'), 'utf8');
+  const ctx = vm.createContext({ console, Date });
+  vm.runInContext(source, ctx);
+  ctx.obterAbaDocumentos_ = () => sheet;
+  ctx.calcularSha256Blob_ = blob => crypto.createHash('sha256').update(blob).digest('hex');
+  ctx.DriveApp = { getFolderById: () => ({ getFilesByName: () => ({ hasNext: () => false }), createFile: () => file }), getFileById: () => file };
+  ctx.Utilities = { newBlob: b => b, base64Decode: b => Buffer.from(b, 'base64'),
+    computeHmacSha256Signature: (message, secret) => crypto.createHmac('sha256', secret).update(message).digest() };
+  ctx.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
+  ctx.PropertiesService = { getScriptProperties: () => ({ getProperty: () => 'test' }) };
+  ctx.CacheService = { getScriptCache: () => ({ get: () => null, put: () => {} }) };
+  ctx.abrirPlanilhaNfse_ = () => ss;
+  ctx.calcularSha256Bytes_ = b => crypto.createHash('sha256').update(b).digest('hex');
+  ctx.bytesToHex_ = b => Buffer.from(b).toString('hex');
+  const doc = { requestId: 'req1', itemIndex: '1', nfseNumero: '7', accessKey: key, rawBytes: bytes, sha256: sha, fileName: 'nfse.xml' };
+  const first = ctx.arquivarXmlNacionalPendente_(ss, doc);
+  assert.strictEqual(first.status, 'ARCHIVED_PENDING_STATUS');
+  assert.strictEqual(rows[1][2], '');
+  assert.strictEqual(rows[1][8], 'ARCHIVED_PENDING_STATUS');
+  assert.strictEqual(ctx.arquivarXmlNacionalPendente_(ss, doc).idempotent, true);
+  const callback = ctx.processarCallbackDocumentoNfse_({}, posted.payload, '');
+  assert.strictEqual(callback.status, 'ARCHIVED_PENDING_STATUS');
+  assert.strictEqual(callback.idempotent, true);
+  assert.throws(() => ctx.processarCallbackDocumentoNfse_({}, { ...posted.payload, nfse_status: 'NORMAL' }, ''), /NATIONAL_DOCUMENT_PAYLOAD_INVALID/);
+  assert.throws(() => ctx.processarCallbackDocumentoNfse_({}, { ...posted.payload, codigo_verificacao: 'B'.repeat(50) }, ''), /INVALID_HMAC_SIGNATURE/);
+  assert.throws(() => ctx.arquivarXmlNacionalPendente_(ss, { ...doc, accessKey: 'B'.repeat(50) }), /IDENTITY_MISMATCH/);
+  ledgerRows.push([...ledgerRows[1]]);
+  assert.throws(() => ctx.arquivarXmlNacionalPendente_(ss, doc), /ENTRY_NOT_UNIQUE/);
+  console.log('✓ test-national-archive.js PASSED');
+}
+module.exports = { run };
