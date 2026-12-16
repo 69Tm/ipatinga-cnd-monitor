@@ -179,7 +179,9 @@ async function runWorkerIssueOnce(args) {
     dryRun: false,
     dependencies: {
       baseUrl: SEFIN_RESTRICTED_URL,
-      serie: '901'
+      serie: '901',
+      schemaVersion: '1.02',
+      indDest: '0' // Fixture restrita: tomador e destinatário são a mesma pessoa.
     }
   });
 
@@ -257,7 +259,7 @@ async function runLiveRestrictedValidation() {
     PTOTTRIBSN_EFFECTIVE_RATE_FALLBACK: false,
     PTOTTRIBSN_ISS_FALLBACK: false,
     PTOTTRIBSN_SYNTHETIC_MONTHS: 0,
-    DPS_BUILD_V101: 'PENDING',
+    DPS_BUILD_V102: 'PENDING',
     DPS_XSD_VALIDATION: 'PENDING',
     DPS_XMLDSIG_VERIFY: 'PENDING',
     NATIONAL_RESTRICTED_REAL_POST: 'PENDING',
@@ -400,7 +402,7 @@ async function runLiveRestrictedValidation() {
     }
 
     // [4/7] Verificação da Fonte Fiscal pTotTribSN (Alíquota Nominal) e Validação XSD/XMLDSig
-    console.log('\n[4/7] Validando fonte fiscal real pTotTribSN (Alíquota Nominal Anexo III) e construção XSD v1.01 + XMLDSig...');
+    console.log('\n[4/7] Validando fonte fiscal e construção XSD v1.02 + XMLDSig...');
     const rate08 = resolveSimplesNacionalRate({ competencia: '08/2026' });
     result.PTOTTRIBSN_RULE = 'NOMINAL_RATE';
     result.PTOTTRIBSN_SOURCE_DOCUMENTED = Boolean(rate08.source_document_id && rate08.anexo && rate08.rbt12 && rate08.faixa);
@@ -418,19 +420,21 @@ async function runLiveRestrictedValidation() {
       dpsNumero: '999901',
       dpsSerie: '900',
       ambiente: 2,
+      schemaVersion: '1.02',
+      indDest: '0',
       certData,
       discriminacaoOverride: 'TESTE PRODUCAO RESTRITA — SEM VALIDADE FISCAL'
     });
     const dpsBuilt = buildNationalDpsXml(dpsPayload);
-    result.DPS_BUILD_V101 = 'PASS';
+    result.DPS_BUILD_V102 = 'PASS';
     result.DPS_XMLDSIG_VERIFY = 'PASS';
 
-    const xsdResult = await validateNationalDpsAgainstOfficialXsd(dpsBuilt.xml);
+    const xsdResult = await validateNationalDpsAgainstOfficialXsd(dpsBuilt.xml, '1.02');
     if (!xsdResult.valid) {
       throw new Error(`XSD_FAILED: ${xsdResult.errors.join('; ')}`);
     }
     result.DPS_XSD_VALIDATION = 'PASS';
-    console.log(`✓ DPS v1.01 + XSD + XMLDSig + pTotTribSN (${rate08.pTotTribSN}% de ${rate08.source_document_id}) validados!`);
+    console.log(`✓ DPS v1.02 + XSD + XMLDSig + pTotTribSN (${rate08.pTotTribSN}% de ${rate08.source_document_id}) validados!`);
 
     // [5/7] GATE 2 — Execução A (Processo Node Independente 1) -> POST real SEFIN + Google Sheets real
     console.log('\n[5/7] [GATE 2 - Execução A] Iniciando Processo Node Independente 1 (Ledger Real + POST SEFIN Real)...');
@@ -537,7 +541,7 @@ async function runLiveRestrictedValidation() {
     const allPassed =
       result.NATIONAL_RESTRICTED_REAL_TLS === 'PASS' &&
       result.NATIONAL_RESTRICTED_REAL_MTLS === 'PASS' &&
-      result.DPS_BUILD_V101 === 'PASS' &&
+      result.DPS_BUILD_V102 === 'PASS' &&
       result.DPS_XSD_VALIDATION === 'PASS' &&
       result.DPS_XMLDSIG_VERIFY === 'PASS' &&
       result.NATIONAL_RESTRICTED_REAL_POST === 'PASS' &&

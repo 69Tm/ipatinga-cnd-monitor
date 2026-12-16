@@ -654,9 +654,16 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     throw new Error(`CANDIDATE_INDEX_OUT_OF_BOUNDS: index ${itemIndex}`);
   }
 
+  // O teste restrito usa 1.02. Produção continua na versão previamente configurada.
+  const schemaVersion = dependencies.schemaVersion || '1.01';
+  if (schemaVersion === '1.02' && String(candidate.indDest ?? dependencies.indDest ?? '') !== '0') {
+    throw new Error('NATIONAL_DESTINATION_REQUIRES_REVIEW: destinatário deve ser confirmado antes de alocar DPS.');
+  }
+
   const nationalProvider = dependencies.provider || createNationalIssuerProvider({
     environment,
     baseUrl: dependencies.baseUrl,
+    schemaVersion,
     certData,
     transport: dependencies.transport || dependencies.executeHttpRequest
   });
@@ -699,6 +706,8 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     dpsNumero: nationalEntry.dps_numero,
     dpsSerie: nationalEntry.dps_serie,
     ambiente: (environment === 'production') ? 1 : 2,
+    schemaVersion,
+    indDest: candidate.indDest ?? dependencies.indDest,
     certData
   });
   const dpsData = buildNationalDpsXml(dpsPayload);
@@ -706,7 +715,7 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
   const xmlSha256 = crypto.createHash('sha256').update(dpsData.xml).digest('hex');
 
   // Validação prévia de XSD
-  const xsdValidation = await validateNationalDpsAgainstOfficialXsd(dpsData.xml);
+  const xsdValidation = await validateNationalDpsAgainstOfficialXsd(dpsData.xml, schemaVersion);
   if (!xsdValidation.valid) {
     throw new Error(`NATIONAL_DPS_XSD_VALIDATION_FAILED: ${xsdValidation.errors.join('; ')}`);
   }
