@@ -123,7 +123,7 @@ jobs:
         working-directory: ./scripts/ipatinga-nfse
         env:
           CALLBACK_CANDIDATE_URL: ${{ secrets.NFSE_DOCUMENT_CALLBACK_CANDIDATE }}
-          CALLBACK_SECRET: ${{ secrets.NFSE_DOCUMENT_CALLBACK_SECRET }}
+          CALLBACK_SECRET: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_SECRET }}
         run: node callback-candidate-probe.js
 
       - name: Upload Relatório de Execução como Artefato
