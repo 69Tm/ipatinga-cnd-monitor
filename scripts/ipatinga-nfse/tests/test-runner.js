@@ -28,6 +28,7 @@ async function run() {
     await require('./test-national-provider').run();
     await require('./test-national-document').run();
     await require('./test-national-archive').run();
+    await require('./test-national-bridge').run();
     await require('./test-reconciliation-rps');
     await require('./test-cnd-and-draft-pipeline');
     await require('./test-all-six-certificates');
