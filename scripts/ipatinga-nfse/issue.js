@@ -472,7 +472,20 @@ async function reconcileNationalDps({ environment = 'homologation', requestId = 
     }
 
     const nfseChave = getDpsRes?.chaveAcesso || headRes?.chaveAcesso || nationalEntry?.nfse_chave || '';
-    const nfseNumero = getDpsRes?.nfseNumero || nationalEntry?.nfse_numero || '';
+    let nfseNumero = getDpsRes?.nfseNumero || nationalEntry?.nfse_numero || '';
+    if (!/^[A-Z0-9]{50}$/.test(nfseChave)) {
+      return { status: 'QUERY_FAILED', environment, requestId, itemIndex, dpsId: targetDpsId, error: 'NATIONAL_DPS_KEY_UNAVAILABLE' };
+    }
+    if (!nfseNumero) {
+      try {
+        const nfse = await nationalProvider.getNfse({ accessKey: nfseChave, certData });
+        const match = nfse.status === 'FOUND' && String(nfse.xml || '').match(/<nNFSe>(\d+)<\/nNFSe>/i);
+        nfseNumero = match ? match[1] : '';
+      } catch (_) { /* status inconclusivo não autoriza reenvio */ }
+    }
+    if (!nfseNumero) {
+      return { status: 'QUERY_FAILED', environment, requestId, itemIndex, dpsId: targetDpsId, error: 'NATIONAL_NFSE_NUMBER_UNAVAILABLE' };
+    }
 
     if (nationalEntry) {
       nationalEntry = await markNationalIssued(nationalEntry, {
@@ -499,6 +512,9 @@ async function reconcileNationalDps({ environment = 'homologation', requestId = 
     };
   }
 
+  if (!headRes || headRes.statusCode !== 404) {
+    return { status: 'QUERY_FAILED', environment, requestId, itemIndex, dpsId: targetDpsId, error: `NATIONAL_DPS_HEAD_HTTP_${headRes?.statusCode || 'UNKNOWN'}` };
+  }
   return {
     status: 'DPS_NOT_FOUND_CONFIRMED',
     environment,
@@ -573,7 +589,8 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
       };
     }
 
-    if (nationalEntry.status === NATIONAL_DPS_STATUS.UNKNOWN_AFTER_TIMEOUT ||
+    if (nationalEntry.status === NATIONAL_DPS_STATUS.SUBMITTING ||
+        nationalEntry.status === NATIONAL_DPS_STATUS.UNKNOWN_AFTER_TIMEOUT ||
         nationalEntry.status === NATIONAL_DPS_STATUS.PROVIDER_INFRA_UNAVAILABLE) {
       const reconcile = await reconcileNationalDps({
         environment,
@@ -614,7 +631,12 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
           message: `Reconciliação DPS retornou ${reconcile.status}. Provedor SEFIN Nacional continua instável ou com status inconclusivo.`
         };
       }
-      // Se DPS_NOT_FOUND_CONFIRMED, prossegue com o mesmo registro de DPS já alocado sem alocar novo
+      return {
+        status: 'RECONCILIATION_REQUIRED', environment, requestId, itemIndex,
+        provider: 'NATIONAL_ISSUER', dpsId: nationalEntry.dps_id,
+        newRps: 0, newDps: 0, newNfse: 0, newProviderWrites: 0,
+        message: 'Envio anterior ambíguo: consulta não localizou DPS; reenvio automático permanece bloqueado.'
+      };
     }
   }
 

@@ -813,7 +813,8 @@ async function findNextAvailableDpsNumber({
 }) {
   let { dpsNumero, dpsSerie } = allocateNextDpsNumber(entries, environment, serie);
 
-  if (checkProviderHead && provider && typeof provider.headDps === 'function') {
+  if (checkProviderHead && (!provider || typeof provider.headDps !== 'function')) throw new Error('NATIONAL_DPS_AVAILABILITY_UNCONFIRMED');
+  if (checkProviderHead) {
     let attempts = 0;
     while (attempts < 50) {
       const candidateId = buildOfficialDpsId({
@@ -823,18 +824,16 @@ async function findNextAvailableDpsNumber({
         serie: dpsSerie,
         numero: dpsNumero
       });
-      try {
-        const headRes = await provider.headDps({ dpsId: candidateId, certData });
-        if (headRes && headRes.exists) {
-          dpsNumero = String(parseInt(dpsNumero, 10) + 1);
-          attempts++;
-          continue;
-        }
-      } catch (headErr) {
-        break;
+      const headRes = await provider.headDps({ dpsId: candidateId, certData });
+      if (headRes && headRes.exists && headRes.statusCode === 200) {
+        dpsNumero = String(parseInt(dpsNumero, 10) + 1);
+        attempts++;
+        continue;
       }
-      break;
+      if (!headRes || headRes.statusCode !== 404) throw new Error('NATIONAL_DPS_AVAILABILITY_UNCONFIRMED');
+      return { dpsNumero, dpsSerie };
     }
+    throw new Error('NATIONAL_DPS_ALLOCATION_SEARCH_EXHAUSTED');
   }
 
   return { dpsNumero, dpsSerie };

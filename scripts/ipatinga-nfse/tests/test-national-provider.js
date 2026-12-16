@@ -291,6 +291,11 @@ async function run() {
   assert.strictEqual(allocated.status, NATIONAL_DPS_STATUS.ALLOCATED);
   // Garante que o ledger do RPS não foi sequer instanciado ou tocado
   assert.strictEqual(allocated.rps_numero, undefined);
+  const countBeforeUnsafeHead = mockDpsSheet.length;
+  await assert.rejects(() => allocateDpsAtomically({ environment: 'homologation', requestId: 'head-error', itemIndex: 1, checkProviderHead: true }, {
+    ...mockDependencies, provider: { headDps: async () => ({ exists: false, statusCode: 400 }) }, certData
+  }), /NATIONAL_DPS_AVAILABILITY_UNCONFIRMED/);
+  assert.strictEqual(mockDpsSheet.length, countBeforeUnsafeHead, 'Consulta inconclusiva não pode alocar DPS');
 
   // =========================================================================
   // 9. SIMULAÇÃO DE TRANSPORTE (UNIT MOCK) — CONTROLE DE CHAMADAS
@@ -894,8 +899,8 @@ async function run() {
       return { updatedRows: 1 };
     },
     provider: {
-      headDps: async () => ({ exists: true, chaveAcesso: '31313079999999999999999999999999999999999999', nfseNumero: '88' }),
-      getDps: async () => ({ status: 'FOUND', chaveAcesso: '31313079999999999999999999999999999999999999', nfseNumero: '88' })
+      headDps: async () => ({ exists: true, statusCode: 200 }),
+      getDps: async () => ({ status: 'FOUND', chaveAcesso: 'A'.repeat(50), nfseNumero: '88' })
     }
   };
 
@@ -910,6 +915,31 @@ async function run() {
   assert.strictEqual(timeoutReconcileResult.recoveredViaDpsQuery, true);
   assert.strictEqual(timeoutReconcileResult.nfseNumero, '88');
   assert.strictEqual(sheetUpdatedToIssued, true);
+  const inconclusive = await reconcileNationalDps({ environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData }, {
+    ...timeoutDeps, provider: { headDps: async () => ({ exists: false, statusCode: 400 }) },
+    updateSheetValues: async () => { throw new Error('Não deve atualizar estado para consulta inconclusiva'); }
+  });
+  assert.strictEqual(inconclusive.status, 'QUERY_FAILED');
+  const notFound = await reconcileNationalDps({ environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData }, {
+    ...timeoutDeps, provider: { headDps: async () => ({ exists: false, statusCode: 404 }) }
+  });
+  assert.strictEqual(notFound.status, 'DPS_NOT_FOUND_CONFIRMED');
+  const noResend = await issueNationalDemandItem({
+    environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData,
+    dependencies: { ...timeoutDeps, provider: { headDps: async () => ({ exists: false, statusCode: 404 }) },
+      updateSheetValues: async () => { throw new Error('Replay ambíguo não deve alterar o ledger'); } }
+  });
+  assert.strictEqual(noResend.status, 'RECONCILIATION_REQUIRED');
+  assert.strictEqual(noResend.newProviderWrites, 0);
+  const submittingSheet = [timeoutSheet[0], [...timeoutSheet[1]]];
+  submittingSheet[1][6] = 'SUBMITTING';
+  const inFlight = await issueNationalDemandItem({
+    environment: 'homologation', requestId: 'req-timeout-recovery', itemIndex: 1, certData,
+    dependencies: { ...timeoutDeps, readSheetValues: async () => submittingSheet,
+      provider: { headDps: async () => ({ exists: false, statusCode: 404 }) } }
+  });
+  assert.strictEqual(inFlight.status, 'RECONCILIATION_REQUIRED');
+  assert.strictEqual(inFlight.newProviderWrites, 0);
   console.log('   ✓ TIMEOUT RECOVERY PASS: Reconciliado para ISSUED sem RPS e sem novo POST');
 
   console.log('✓ test-national-provider.js PASSED (GATE 1, GATE 2 & GATE 3 VERIFIED: Canonical Ledger 27 cols, DPS Concurrency, PGDAS-D Rates Fail-Closed, Exactly-Once Replay & Timeout Recovery)');
