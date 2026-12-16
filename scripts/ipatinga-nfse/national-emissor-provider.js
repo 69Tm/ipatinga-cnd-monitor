@@ -447,9 +447,12 @@ function buildNationalNfseReadRequest({ accessKey, baseUrl = DEFAULT_SEFIN_PRODU
 function buildNationalDpsReadRequest({ dpsId, method = 'GET', baseUrl = DEFAULT_SEFIN_PRODUCTION_URL }) {
   if (!String(dpsId || '').trim()) throw new Error('NATIONAL_DPS_ID_REQUIRED');
   const normBase = normalizeBaseUrl(baseUrl);
+  const canonicalId = String(dpsId).trim();
+  const numericId = canonicalId.startsWith('DPS') ? canonicalId.slice(3) : canonicalId;
+  if (!/^\d{42}$/.test(numericId)) throw new Error('NATIONAL_DPS_ID_INVALID');
   return {
     method: String(method).toUpperCase(),
-    url: `${normBase}/dps/${dpsId}`,
+    url: `${normBase}/dps/${numericId}`,
     headers: {
       'Accept': 'application/json, application/xml, text/xml'
     },
