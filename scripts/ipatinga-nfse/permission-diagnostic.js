@@ -18,5 +18,14 @@ async function main() {
   const protectedRanges = ledger?.protectedRanges || [];
   console.log(`LEDGER_PROTECTED_RANGES=${protectedRanges.length}`);
   console.log(`LEDGER_DENYING_RANGES=${protectedRanges.filter(r => !r.warningOnly && !r.requestingUserCanEdit).length}`);
+  const writeAuth = new google.auth.GoogleAuth({ credentials, scopes: [
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/drive.readonly',
+    'https://www.googleapis.com/auth/drive.file'
+  ] });
+  const access = await (await writeAuth.getClient()).getAccessToken();
+  const tokenInfo = await google.oauth2('v2').tokeninfo({ access_token: access.token });
+  const scopes = String(tokenInfo.data.scope || '').split(' ');
+  console.log(`SHEETS_WRITE_SCOPE=${scopes.includes('https://www.googleapis.com/auth/spreadsheets')}`);
 }
 main().catch(e => { console.error(`DIAGNOSTIC_FAILED_STATUS=${Number(e?.code) || 0}`); process.exitCode = 1; });
