@@ -682,6 +682,15 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     throw new Error('NATIONAL_DESTINATION_REQUIRES_REVIEW: destinatário deve ser confirmado antes de alocar DPS.');
   }
 
+  // Valida os dados da declaração antes de reservar número no ledger. O número
+  // provisório existe somente em memória; nunca é enviado nem persistido.
+  buildNationalDpsXml(buildNationalDpsPayloadFromCandidate({
+    candidate, dpsNumero: nationalEntry?.dps_numero || '1',
+    dpsSerie: nationalEntry?.dps_serie || dependencies.serie || '1',
+    ambiente: environment === 'production' ? 1 : 2, schemaVersion,
+    indDest: candidate.indDest ?? dependencies.indDest, certData
+  }));
+
   const nationalProvider = dependencies.provider || createNationalIssuerProvider({
     environment,
     baseUrl: dependencies.baseUrl,
