@@ -21,6 +21,13 @@ async function main() {
       const p = JSON.parse(String(result.body || ''));
       const shape = Array.isArray(p) ? `ARRAY_LENGTH_${p.length}` : p && typeof p === 'object' ? `OBJECT_KEYS_${Object.keys(p).sort().join('_')}` : 'OTHER';
       console.log(`ADN_EVENTS_SHAPE=${shape}`);
+      const lot = p?.LoteDFe;
+      console.log(`ADN_LOT_SHAPE=${Array.isArray(lot) ? 'ARRAY_LENGTH_' + lot.length : lot === null ? 'NULL' : typeof lot}`);
+      const errors = p?.Erros;
+      console.log(`ADN_ERRORS_SHAPE=${Array.isArray(errors) ? 'ARRAY_LENGTH_' + errors.length : errors === null ? 'NULL' : typeof errors}`);
+      const status = String(p?.StatusProcessamento ?? '');
+      console.log(`ADN_PROCESSING_STATUS=${/^[A-Za-z0-9_-]{1,40}$/.test(status) ? status : 'OTHER'}`);
+      console.log(`ADN_ENVIRONMENT=${[1,2,'1','2'].includes(p?.TipoAmbiente) ? p.TipoAmbiente : 'OTHER'}`);
     } catch (_) { console.log('ADN_EVENTS_SHAPE=NON_JSON'); }
     for (const type of ['101101','105102']) {
       const r = await executeHttpRequest({ method:'GET', url:`${DEFAULT_SEFIN_RESTRICTED_URL}/nfse/${key}/eventos/${type}`, certData, timeout:15000 });
