@@ -891,9 +891,10 @@ async function run() {
   assert.strictEqual(incomplete.result.status, 'UNKNOWN_AFTER_TIMEOUT');
   assert.strictEqual(incomplete.status, 'UNKNOWN_AFTER_TIMEOUT');
   assert.strictEqual(incomplete.calls, 1);
-  const recovered = await exerciseSubmission(async () => ({ status: 'RECONCILED_AFTER_TIMEOUT', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }));
+  const recovered = await exerciseSubmission(async () => ({ status: 'RECONCILED_AFTER_TIMEOUT', chaveAcesso: 'A'.repeat(50), nfseNumero: '123', xmlOficial: '<private-xml/>' }));
   assert.strictEqual(recovered.result.status, 'ISSUED');
   assert.strictEqual(recovered.status, 'ISSUED');
+  assert.ok(!JSON.stringify(recovered.result).includes('<private-xml/>'));
   assert.strictEqual(recovered.calls, 1);
 
   let allocationWrites = 0;

@@ -11,6 +11,7 @@ const { syncNfse } = require('./sync');
 const { handlePrepare } = require('./prepare');
 const { issueNfse, reconcileRps, reconcileNationalDps, probeProviderHealth, runAutoRecoveryBatch } = require('./issue');
 const { fetchOfficialNfseDocument, fetchNationalOfficialDocument } = require('./documents');
+const { archiveAfterNationalIssue } = require('./national-postissue');
 const { runHistoricalAnalysis } = require('./patterns');
 const { loadLedger, RPS_STATUS } = require('./ledger');
 
@@ -321,6 +322,8 @@ async function main() {
       throw new Error(`Operacao desconhecida: ${operation}`);
     }
 
+    const archiveStatus = await archiveAfterNationalIssue({ summary, operation, environment, requestId, itemIndex, certData, dryRun });
+    if (archiveStatus) summary.documentArchiveStatus = archiveStatus;
     summary.operation = operation;
     summary.environment = environment;
     summary.dryRun = dryRun;

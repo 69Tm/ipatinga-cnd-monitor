@@ -11,9 +11,10 @@ test('reconcilia somente pendências nacionais de produção sem emitir nem reen
   const result = await recoverNationalPending({ certData: {} }, {
     loadNationalLedger: async () => entries,
     reconcileNationalDps: async arg => { calls.push(arg); return { status: arg.requestId === 'a' ? 'ISSUED' : 'DPS_NOT_FOUND_CONFIRMED' }; },
+    archiveAfterNationalIssue: async () => 'ARCHIVED_PENDING_STATUS',
     submit: () => assert.fail('reenviar é proibido')
   });
-  assert.deepEqual(result, { examined: 2, issued: 1, unresolved: 1 });
+  assert.deepEqual(result, { examined: 2, issued: 1, unresolved: 1, documentsPending: 0 });
   assert.deepEqual(calls.map(c => c.requestId), ['a', 'b']);
 });
 

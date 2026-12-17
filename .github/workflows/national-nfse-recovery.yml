@@ -45,5 +45,7 @@ jobs:
           NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
           NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
           NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
+          NATIONAL_DOCUMENT_CALLBACK_URL: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_URL }}
+          NATIONAL_DOCUMENT_CALLBACK_SECRET: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_SECRET }}
           NATIONAL_PRODUCTION_WRITE_ENABLED: 'false'
         run: node national-auto-recovery.js
