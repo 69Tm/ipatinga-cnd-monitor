@@ -21,6 +21,7 @@ on:
           - issue
           - fetch_document
           - fetch_national_document
+          - national_events_read_probe
       sync_mode:
         description: 'Modo de sincronização de notas'
         required: true
@@ -92,7 +93,18 @@ jobs:
         working-directory: ./scripts/ipatinga-nfse
         run: node tests/test-runner.js
 
+      - name: Consultar eventos em homologação sem escrita
+        if: ${{ inputs.operation == 'national_events_read_probe' }}
+        working-directory: ./scripts/ipatinga-nfse
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
+          NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
+          NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
+        run: node national-events-read-probe.js
+
       - name: Executar Operação NFS-e DEXMED
+        if: ${{ inputs.operation != 'national_events_read_probe' }}
         working-directory: ./scripts/ipatinga-nfse
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
