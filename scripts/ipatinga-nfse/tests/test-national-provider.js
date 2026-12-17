@@ -853,6 +853,21 @@ async function run() {
   // =========================================================================
   console.log('Testing GATE 2: Exactly-Once Idempotency & Realistic Timeout Recovery...');
 
+  let allocationWrites = 0;
+  let providerLookups = 0;
+  await assert.rejects(() => issueNationalDemandItem({
+    environment: 'homologation', requestId: 'fixture-homologation-preallocation-check', itemIndex: 1, certData,
+    dependencies: {
+      competencia: '2026-12', createSheetIfNotExists: async () => true,
+      readSheetValues: async () => [CANONICAL_NATIONAL_LEDGER_HEADERS],
+      appendSheetValues: async () => { allocationWrites++; },
+      updateSheetValues: async () => { allocationWrites++; },
+      provider: { headDps: async () => { providerLookups++; return { exists: false, statusCode: 404 }; } }
+    }
+  }), /NATIONAL_PTOTTRIBSN_SOURCE_MISSING/);
+  assert.strictEqual(allocationWrites, 0, 'Dados fiscais ausentes não devem reservar DPS');
+  assert.strictEqual(providerLookups, 0, 'Dados fiscais ausentes não devem consultar DPS candidato');
+
   // 14.1 Replay idempotente relendo entrada ISSUED do ledger
   const testIssuedSheet = [
     CANONICAL_NATIONAL_LEDGER_HEADERS,
