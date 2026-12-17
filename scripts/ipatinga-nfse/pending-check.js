@@ -6,17 +6,22 @@ const fs = require('node:fs');
 
 const ELIGIBLE = new Set(['PROVIDER_INFRA_UNAVAILABLE', 'SUBMITTED_ASYNC_PROCESSING', 'UNKNOWN_AFTER_TIMEOUT']);
 const HEADERS = ['environment', 'request_id', 'item_index', 'rps_numero', 'rps_serie', 'rps_tipo', 'status'];
+const NATIONAL_HEADERS = ['environment', 'request_id', 'item_index', 'dps_id', 'dps_numero', 'dps_serie', 'status'];
+const NATIONAL_ELIGIBLE = new Set(['SUBMITTING', 'UNKNOWN_AFTER_TIMEOUT', 'PROVIDER_INFRA_UNAVAILABLE']);
 
-function countPending(rows) {
+function countPending(rows, mode = 'rps') {
+  if (!['rps', 'national'].includes(mode)) throw new Error('PENDING_MODE_INVALID');
+  const headers = mode === 'national' ? NATIONAL_HEADERS : HEADERS;
+  const eligible = mode === 'national' ? NATIONAL_ELIGIBLE : ELIGIBLE;
   if (!Array.isArray(rows) || !Array.isArray(rows[0]) ||
-      HEADERS.some((header, index) => rows[0][index] !== header)) {
-    throw new Error('RPS_SCHEMA_INVALID');
+      headers.some((header, index) => rows[0][index] !== header)) {
+    throw new Error(mode === 'national' ? 'NATIONAL_SCHEMA_INVALID' : 'RPS_SCHEMA_INVALID');
   }
   let count = 0;
   for (const row of rows.slice(1)) {
-    if (!Array.isArray(row)) throw new Error('RPS_SCHEMA_INVALID');
+    if (!Array.isArray(row)) throw new Error(mode === 'national' ? 'NATIONAL_SCHEMA_INVALID' : 'RPS_SCHEMA_INVALID');
     if (String(row[0] || '').trim().toLowerCase() === 'production' &&
-        ELIGIBLE.has(String(row[6] || '').trim())) count++;
+        eligible.has(String(row[6] || '').trim())) count++;
   }
   return count;
 }
@@ -37,6 +42,8 @@ async function readJson(fetchImpl, url, options, stage) {
 }
 
 async function checkPending(env = process.env, fetchImpl = fetch) {
+  const mode = env.PENDING_CHECK_MODE || 'rps';
+  if (!['rps', 'national'].includes(mode)) throw new Error('PENDING_MODE_INVALID');
   if (!env.GOOGLE_SERVICE_ACCOUNT_JSON) throw new Error('GOOGLE_CREDENTIALS_MISSING');
   if (!env.NFE_SPREADSHEET_ID) throw new Error('NFE_SPREADSHEET_ID_MISSING');
   let sa;
@@ -64,10 +71,11 @@ async function checkPending(env = process.env, fetchImpl = fetch) {
   if (!token || typeof token.access_token !== 'string' || !token.access_token) {
     throw new Error('GOOGLE_TOKEN_INVALID');
   }
+  const range = mode === 'national' ? "'Ledger NFS-e Nacional'!A:G" : 'RPS!A:G';
   const sheet = await readJson(fetchImpl,
-    'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(env.NFE_SPREADSHEET_ID) + '/values/RPS!A:G',
+    'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(env.NFE_SPREADSHEET_ID) + '/values/' + (mode === 'national' ? encodeURIComponent(range) : range),
     { headers: { Authorization: 'Bearer ' + token.access_token } }, 'GOOGLE_SHEETS');
-  return countPending(sheet && sheet.values);
+  return countPending(sheet && sheet.values, mode);
 }
 
 async function run(env = process.env, fetchImpl = fetch, write = fs.appendFileSync) {
@@ -80,7 +88,7 @@ async function run(env = process.env, fetchImpl = fetch, write = fs.appendFileSy
 if (require.main === module) {
   run().then(count => console.log('[INFO] Itens pendentes em produção: ' + count)).catch(error => {
     // Apenas códigos controlados: nunca imprimir respostas OAuth, JWT ou credenciais.
-    const code = /^(GOOGLE_|NFE_|GITHUB_|RPS_)[A-Z_]+$/.test(error.message) ? error.message : 'PENDING_CHECK_FAILED';
+    const code = /^(GOOGLE_|NFE_|GITHUB_|RPS_|NATIONAL_|PENDING_)[A-Z_]+$/.test(error.message) ? error.message : 'PENDING_CHECK_FAILED';
     console.error('[ERROR] ' + code);
     process.exitCode = 1;
   });

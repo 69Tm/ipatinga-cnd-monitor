@@ -23,6 +23,22 @@ test('conta apenas estados recuperáveis em produção; ledger só com cabeçalh
     row('homologation', 'UNKNOWN_AFTER_TIMEOUT'), row('production', 'ISSUED'), row('production', 'FAILED_SAFE')]), 3);
 });
 
+test('gate nacional reconhece apenas estados ambíguos de produção e rejeita schema legado', () => {
+  const h = ['environment', 'request_id', 'item_index', 'dps_id', 'dps_numero', 'dps_serie', 'status'];
+  const row = (env, status) => [env, 'id', '1', 'dps', '1', '1', status];
+  assert.equal(countPending([h, row('production', 'SUBMITTING'), row('production', 'UNKNOWN_AFTER_TIMEOUT'),
+    row('production', 'PROVIDER_INFRA_UNAVAILABLE'), row('production', 'ISSUED'), row('homologation', 'SUBMITTING')], 'national'), 3);
+  assert.throws(() => countPending([headers], 'national'), /NATIONAL_SCHEMA_INVALID/);
+});
+
+test('gate nacional consulta exclusivamente a aba nacional', async () => {
+  let requestedUrl = '';
+  const h = ['environment', 'request_id', 'item_index', 'dps_id', 'dps_numero', 'dps_serie', 'status'];
+  const fetchImpl = async url => { if (url.includes('/token')) return json({ access_token: 'unit-token' }); requestedUrl = decodeURIComponent(url); return json({ values: [h] }); };
+  assert.equal(await run({ ...env, PENDING_CHECK_MODE: 'national' }, fetchImpl, () => {}), 0);
+  assert.match(requestedUrl, /Ledger NFS-e Nacional/);
+});
+
 test('só publica pending_count após resposta autenticada e schema válido', async () => {
   const writes = [];
   assert.equal(await run(env, mock(json({ values: [headers] })), (...args) => writes.push(args)), 0);
