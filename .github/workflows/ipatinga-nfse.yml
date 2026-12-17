@@ -21,6 +21,7 @@ on:
           - issue
           - fetch_document
           - fetch_national_document
+          - rate_secret_check
       sync_mode:
         description: 'Modo de sincronização de notas'
         required: true
@@ -92,7 +93,15 @@ jobs:
         working-directory: ./scripts/ipatinga-nfse
         run: node tests/test-runner.js
 
+      - name: Verificar configuração fiscal por competência
+        if: ${{ inputs.operation == 'rate_secret_check' }}
+        working-directory: ./scripts/ipatinga-nfse
+        env:
+          NFE_SIMPLES_NACIONAL_RATES_JSON: ${{ secrets.NFE_SIMPLES_NACIONAL_RATES_JSON }}
+        run: node rate-secret-check.js
+
       - name: Executar Operação NFS-e DEXMED
+        if: ${{ inputs.operation != 'rate_secret_check' }}
         working-directory: ./scripts/ipatinga-nfse
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
