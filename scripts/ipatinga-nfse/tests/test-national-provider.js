@@ -47,6 +47,9 @@ const { validateNationalDpsAgainstOfficialXsd } = require('../xsd-validator');
 const { CONFIG } = require('../config');
 const { buildControlledCandidate } = require('../prepare');
 const { loadCertificate } = require('../certificate');
+const { sanitizeRestrictedError } = require('../live-restricted-validation');
+assert.strictEqual(sanitizeRestrictedError({ response: { status: 403 }, message: 'private request data' }), 'RESTRICTED_VALIDATION_ERROR_HTTP_403');
+assert.strictEqual(sanitizeRestrictedError(new Error('private request data')), 'RESTRICTED_VALIDATION_ERROR');
 
 // Par de chaves RSA e certificado A1 autoassinado para testes de assinatura
 const keypair = forge.pki.rsa.generateKeyPair({ bits: 2048 });

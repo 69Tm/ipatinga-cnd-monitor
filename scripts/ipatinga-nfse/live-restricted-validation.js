@@ -589,7 +589,7 @@ async function runLiveRestrictedValidation() {
     result.STATUS = 'VALIDATION_COMPLETED';
     return result;
   } catch (err) {
-    result.error = err.message;
+    result.error = sanitizeRestrictedError(err);
     result.STATUS = 'FAILED';
     throw err;
   } finally {
@@ -601,13 +601,19 @@ async function runLiveRestrictedValidation() {
   }
 }
 
+function sanitizeRestrictedError(err) {
+  const code = Number(err?.response?.status || err?.status || err?.code);
+  return Number.isInteger(code) && code >= 100 && code <= 599
+    ? `RESTRICTED_VALIDATION_ERROR_HTTP_${code}` : 'RESTRICTED_VALIDATION_ERROR';
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args.includes('--worker-issue-once')) {
     runWorkerIssueOnce(args)
       .then(() => process.exit(0))
       .catch(err => {
-        console.error('WORKER_FATAL_ERROR:', err);
+        console.error('WORKER_FATAL_ERROR:', sanitizeRestrictedError(err));
         process.exit(1);
       });
   } else {
@@ -620,10 +626,10 @@ if (require.main === module) {
         process.exit(0);
       })
       .catch(err => {
-        console.error('\nErro fatal na execução:', err);
+        console.error('\nErro fatal na execução:', sanitizeRestrictedError(err));
         process.exit(1);
       });
   }
 }
 
-module.exports = { runLiveRestrictedValidation };
+module.exports = { runLiveRestrictedValidation, sanitizeRestrictedError };
