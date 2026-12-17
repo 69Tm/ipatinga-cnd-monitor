@@ -6,8 +6,19 @@ const vm = require('vm');
 const crypto = require('crypto');
 const http = require('http');
 const { fetchNationalOfficialDocument, sendOfficialDocumentCallback } = require('../documents');
+const { archiveAfterNationalIssue } = require('../national-postissue');
 
 async function run() {
+  const postArgs = { summary: { status: 'ISSUED', provider: 'NATIONAL_ISSUER' }, operation: 'issue', environment: 'production', requestId: 'req1', itemIndex: 1, certData: {}, dryRun: false };
+  let archiveCalls = 0;
+  const postDeps = { fetchNationalOfficialDocument: async () => { archiveCalls++; return { status: 'ARCHIVED_PENDING_STATUS' }; } };
+  assert.strictEqual(await archiveAfterNationalIssue(postArgs, postDeps), 'ARCHIVED_PENDING_STATUS');
+  assert.strictEqual(await archiveAfterNationalIssue({ ...postArgs, summary: { status: 'ALREADY_ISSUED', provider: 'NATIONAL_ISSUER' } }, postDeps), 'ARCHIVED_PENDING_STATUS');
+  assert.strictEqual(await archiveAfterNationalIssue({ ...postArgs, dryRun: true }, postDeps), null);
+  assert.strictEqual(await archiveAfterNationalIssue({ ...postArgs, environment: 'homologation' }, postDeps), null);
+  assert.strictEqual(await archiveAfterNationalIssue({ ...postArgs, summary: { status: 'UNKNOWN_AFTER_TIMEOUT', provider: 'NATIONAL_ISSUER' } }, postDeps), null);
+  assert.strictEqual(archiveCalls, 2);
+  assert.strictEqual(await archiveAfterNationalIssue(postArgs, { fetchNationalOfficialDocument: async () => { throw new Error('private payload'); } }), 'DOCUMENT_PENDING');
   const key = 'A1B2' + '1'.repeat(46), bytes = Buffer.from('<NFSe/>');
   const sha = crypto.createHash('sha256').update(bytes).digest('hex');
   const entry = { environment: 'production', request_id: 'req1', item_index: '1', status: 'ISSUED', nfse_numero: '7', nfse_chave: key };

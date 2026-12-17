@@ -812,8 +812,7 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     nationalEntry = await markNationalIssued(nationalEntry, {
       nfseNumero: submitResult.nfseNumero,
       nfseChave: submitResult.chaveAcesso,
-      protocolo: submitResult.protocolo,
-      xmlOficial: submitResult.xmlOficial
+      protocolo: submitResult.protocolo
     }, dependencies);
 
     return {
@@ -829,7 +828,6 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
       nfseChave: submitResult.chaveAcesso,
       protocolo: submitResult.protocolo,
       dataEmissao: submitResult.dhEmi,
-      xmlOficial: submitResult.xmlOficial,
       newRps: 0,
       newDps: 1,
       newNfse: 1,
