@@ -23,6 +23,7 @@ async function main() {
       console.log(`ADN_EVENTS_SHAPE=${shape}`);
       const lot = p?.LoteDFe;
       console.log(`ADN_LOT_SHAPE=${Array.isArray(lot) ? 'ARRAY_LENGTH_' + lot.length : lot === null ? 'NULL' : typeof lot}`);
+      if (Array.isArray(lot) && lot.length) console.log(`ADN_LOT_ITEM_KEYS=${Object.keys(lot[0] || {}).sort().join('_')}`);
       const errors = p?.Erros;
       console.log(`ADN_ERRORS_SHAPE=${Array.isArray(errors) ? 'ARRAY_LENGTH_' + errors.length : errors === null ? 'NULL' : typeof errors}`);
       const status = String(p?.StatusProcessamento ?? '');
