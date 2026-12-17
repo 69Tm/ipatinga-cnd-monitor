@@ -32,11 +32,21 @@ test('gate nacional reconhece apenas estados ambíguos de produção e rejeita s
 });
 
 test('gate nacional consulta exclusivamente a aba nacional', async () => {
-  let requestedUrl = '';
-  const h = ['environment', 'request_id', 'item_index', 'dps_id', 'dps_numero', 'dps_serie', 'status'];
-  const fetchImpl = async url => { if (url.includes('/token')) return json({ access_token: 'unit-token' }); requestedUrl = decodeURIComponent(url); return json({ values: [h] }); };
+  const requestedUrls = [];
+  const h = ['environment','request_id','item_index','dps_id','dps_numero','dps_serie','status','allocated_at','submitted_at','nfse_numero','nfse_chave','protocolo','attempt_count','last_attempt_at','provider_error_codes','provider_message','error','document_model','provider'];
+  const dh = ['request_id','item_index','rps_numero','nfse_numero','tipo','source','drive_file_id','sha256','status'];
+  const fetchImpl = async url => { if (url.includes('/token')) return json({ access_token: 'unit-token' }); requestedUrls.push(decodeURIComponent(url)); return json({ values: [requestedUrls.length === 1 ? h : dh] }); };
   assert.equal(await run({ ...env, PENDING_CHECK_MODE: 'national' }, fetchImpl, () => {}), 0);
-  assert.match(requestedUrl, /Ledger NFS-e Nacional/);
+  assert.match(requestedUrls[0], /Ledger NFS-e Nacional/);
+  assert.match(requestedUrls[1], /Documentos NFS-e/);
+  const issued = Array(19).fill('');
+  issued[0]='production'; issued[1]='req'; issued[2]='1'; issued[3]='DPS1'; issued[6]='ISSUED';
+  issued[9]='123'; issued[10]='A'.repeat(50); issued[18]='NATIONAL_ISSUER';
+  const doc = ['req','1','','123','NFSE_XML','SEFIN_NACIONAL','file','a'.repeat(64),'ARCHIVED_PENDING_STATUS'];
+  const gate = docs => async url => url.includes('/token') ? json({ access_token:'unit-token' }) : json({ values: decodeURIComponent(url).includes('Ledger NFS-e Nacional') ? [h,issued] : docs });
+  assert.equal(await run({ ...env, PENDING_CHECK_MODE:'national' }, gate([dh]), () => {}), 1);
+  assert.equal(await run({ ...env, PENDING_CHECK_MODE:'national' }, gate([dh,doc]), () => {}), 0);
+  await assert.rejects(run({ ...env, PENDING_CHECK_MODE:'national' }, gate([]), () => {}), /NATIONAL_DOCUMENT_SCHEMA_INVALID/);
 });
 
 test('só publica pending_count após resposta autenticada e schema válido', async () => {

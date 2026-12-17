@@ -1,26 +1,19 @@
 'use strict';
-const { loadNationalLedger } = require('./national-ledger');
 const { reconcileNationalDps } = require('./issue');
 const { loadCertificate, cleanupCertificate } = require('./certificate');
 const { archiveAfterNationalIssue } = require('./national-postissue');
-
-const ELIGIBLE = new Set(['SUBMITTING', 'UNKNOWN_AFTER_TIMEOUT', 'PROVIDER_INFRA_UNAVAILABLE']);
+const { readSheetValues } = require('./google');
+const { CONFIG } = require('./config');
+const { planNationalWork, parseNationalLedgerRows } = require('./national-work-plan');
 
 async function recoverNationalPending({ certData }, dependencies = {}) {
-  const entries = await (dependencies.loadNationalLedger || loadNationalLedger)(dependencies);
-  const pending = entries.filter(e => String(e.environment || '').toLowerCase() === 'production' && ELIGIBLE.has(e.status));
-  const keys = new Set();
-  for (const entry of pending) {
-    const index = String(entry.item_index || '').trim();
-    const key = `${String(entry.environment).toLowerCase()}:${entry.request_id}:${index}`;
-    if (!entry.request_id || !/^[1-9]\d*$/.test(index) || !Number.isSafeInteger(Number(index)) || !entry.dps_id || keys.has(key) ||
-        entries.filter(e => String(e.environment || '').toLowerCase() === 'production' && e.request_id === entry.request_id && String(e.item_index) === index).length !== 1) {
-      throw new Error('NATIONAL_RECOVERY_LEDGER_AMBIGUOUS');
-    }
-    keys.add(key);
-  }
-  const summary = { examined: pending.length, issued: 0, unresolved: 0, documentsPending: 0 };
-  for (const entry of pending) {
+  const read = dependencies.readSheetValues || readSheetValues;
+  const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
+  const entries = parseNationalLedgerRows(await read(spreadsheetId, "'Ledger NFS-e Nacional'!A:S"));
+  const docs = await read(spreadsheetId, "'Documentos NFS-e'!A:I");
+  const plan = planNationalWork(entries, docs);
+  const summary = { examined: plan.reconcile.length, issued: 0, unresolved: 0, documentsPending: 0, archiveRetries: plan.archive.length };
+  for (const entry of plan.reconcile) {
     try {
       const res = await (dependencies.reconcileNationalDps || reconcileNationalDps)({
         environment: 'production', requestId: entry.request_id, itemIndex: Number(entry.item_index), certData
@@ -35,6 +28,15 @@ async function recoverNationalPending({ certData }, dependencies = {}) {
       } else summary.unresolved++;
     } catch (_) { summary.unresolved++; }
   }
+  for (const entry of plan.archive) {
+    try {
+      const status = await (dependencies.archiveAfterNationalIssue || archiveAfterNationalIssue)({
+        summary: { status: 'ALREADY_ISSUED', provider: 'NATIONAL_ISSUER' }, operation: 'issue', environment: 'production',
+        requestId: entry.request_id, itemIndex: Number(entry.item_index), certData, dryRun: false
+      }, dependencies);
+      if (status !== 'ARCHIVED_PENDING_STATUS') summary.documentsPending++;
+    } catch (_) { summary.documentsPending++; }
+  }
   return summary;
 }
 
@@ -47,6 +49,7 @@ async function main() {
     console.log(`NATIONAL_RECOVERY_ISSUED=${result.issued}`);
     console.log(`NATIONAL_RECOVERY_UNRESOLVED=${result.unresolved}`);
     console.log(`NATIONAL_RECOVERY_DOCUMENTS_PENDING=${result.documentsPending}`);
+    console.log(`NATIONAL_RECOVERY_ARCHIVE_RETRIES=${result.archiveRetries}`);
     if (result.unresolved || result.documentsPending) process.exitCode = 1;
   } finally { cleanupCertificate(); }
 }
