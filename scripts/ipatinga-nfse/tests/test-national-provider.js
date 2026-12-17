@@ -220,6 +220,8 @@ async function run() {
   assert.throws(() => buildNationalDpsXml({ ...hicCandidate, schemaVersion: '1.02' }), /NATIONAL_DESTINATION_REQUIRES_REVIEW/);
   const v102 = buildNationalDpsXml({ ...hicCandidate, schemaVersion: '1.02', indDest: '0' });
   assert.ok(v102.xml.includes('<indDest>0</indDest>'));
+  const providerDown = createNationalIssuerProvider({ schemaVersion: '1.02', transport: async () => ({ statusCode: 503, body: '{"erros":[{"codigo":"E123","descricao":"private"}]}' }) });
+  await assert.rejects(() => providerDown.submit({ dpsXml: v102.xml, dpsId: v102.dpsId, certData }), e => e.message === 'NATIONAL_SUBMIT_HTTP_503');
   const v102Check = await validateNationalDpsAgainstOfficialXsd(v102.xml, '1.02');
   assert.strictEqual(v102Check.valid, true, `DPS 1.02 deve validar no XSD oficial: ${v102Check.errors.join('; ')}`);
   assert.strictEqual(builtHic.dpsId, 'DPS313130723130240700010500001000000000000001');
@@ -863,6 +865,36 @@ async function run() {
   // 14. GATE 2 — EXACTLY-ONCE REAL & RECONCILIAÇÃO DE TIMEOUT (SEM RPS)
   // =========================================================================
   console.log('Testing GATE 2: Exactly-Once Idempotency & Realistic Timeout Recovery...');
+
+  // Uma falha após SUBMITTING é ambígua, inclusive ECONNRESET e resposta sem identidade.
+  async function exerciseSubmission(submit) {
+    const requestId = 'fixture-homologation-submission-safety';
+    const row = Array(CANONICAL_NATIONAL_LEDGER_HEADERS.length).fill('');
+    const put = (key, value) => { row[CANONICAL_NATIONAL_LEDGER_HEADERS.indexOf(key)] = value; };
+    put('environment', 'homologation'); put('request_id', requestId); put('item_index', '1');
+    put('dps_id', officialDpsId); put('dps_numero', '1'); put('dps_serie', '1'); put('status', 'ALLOCATED');
+    let calls = 0;
+    const deps = { competencia: '08/2026', createSheetIfNotExists: async () => true,
+      readSheetValues: async () => [CANONICAL_NATIONAL_LEDGER_HEADERS, row],
+      updateSheetValues: async (_id, _range, values) => { row.splice(0, row.length, ...values[0]); },
+      provider: { submit: async () => { calls++; return await submit(); } } };
+    let result, error;
+    try { result = await issueNationalDemandItem({ environment: 'homologation', requestId, itemIndex: 1, certData, dependencies: deps }); }
+    catch (e) { error = e; }
+    return { result, error, status: row[CANONICAL_NATIONAL_LEDGER_HEADERS.indexOf('status')], calls };
+  }
+  const reset = await exerciseSubmission(async () => { throw new Error('ECONNRESET secret-response'); });
+  assert.match(reset.error.message, /^NATIONAL_SUBMISSION_OUTCOME_UNKNOWN$/);
+  assert.strictEqual(reset.status, 'UNKNOWN_AFTER_TIMEOUT');
+  assert.strictEqual(reset.calls, 1);
+  const incomplete = await exerciseSubmission(async () => ({ status: 'ISSUED', chaveAcesso: 'A'.repeat(50) }));
+  assert.strictEqual(incomplete.result.status, 'UNKNOWN_AFTER_TIMEOUT');
+  assert.strictEqual(incomplete.status, 'UNKNOWN_AFTER_TIMEOUT');
+  assert.strictEqual(incomplete.calls, 1);
+  const recovered = await exerciseSubmission(async () => ({ status: 'RECONCILED_AFTER_TIMEOUT', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }));
+  assert.strictEqual(recovered.result.status, 'ISSUED');
+  assert.strictEqual(recovered.status, 'ISSUED');
+  assert.strictEqual(recovered.calls, 1);
 
   let allocationWrites = 0;
   let providerLookups = 0;

@@ -757,6 +757,7 @@ function createNationalIssuerProvider(options = {}) {
         throw transportErr;
       }
 
+      if (httpRes.statusCode >= 500) throw new Error(`NATIONAL_SUBMIT_HTTP_${httpRes.statusCode}`);
       const parsed = parseNationalSubmitResponse(httpRes.body, httpRes.statusCode);
       if (parsed.status === 'ISSUED' || parsed.status === 'ISSUED_RAW') {
         return {
@@ -788,7 +789,7 @@ function createNationalIssuerProvider(options = {}) {
         };
       }
 
-      throw new Error(`NATIONAL_SUBMIT_HTTP_${httpRes.statusCode}: ${httpRes.body.slice(0, 500)}`);
+      throw new Error(`NATIONAL_SUBMIT_HTTP_${httpRes.statusCode}`);
     },
 
     /**
