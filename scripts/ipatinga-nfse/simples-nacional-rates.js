@@ -10,11 +10,13 @@ const path = require('path');
  * - pTotTribSN deve receber a ALÍQUOTA NOMINAL da faixa de enquadramento vigente no Simples Nacional,
  *   e NUNCA a alíquota efetiva (DAS / RPA) nem a parcela isolada de ISS.
  * - As taxas são carregadas de artefato contábil versionado (data/simples-nacional-rates.json)
- *   ou de input JSON externo validado (NFE_SIMPLES_NACIONAL_RATES_JSON), exigindo evidência documental:
+ *   ou de input JSON externo validado (NFE_SIMPLES_NACIONAL_RATES_JSON), com evidência de origem:
  *   competencia, anexo, rbt12, faixa, aliquota_nominal, pTotTribSN, source_type, source_document_id,
  *   source_period, validated_at.
  * - Proibido preencher meses futuros ou não apurados por cópia do mês anterior.
- * - Se a competência não possuir apuração documentalmente comprovada, o motor opera FAIL-CLOSED
+ * - Declarações explícitas do usuário são identificadas como tal, com referência e competência exata;
+ *   não representam comprovação por PGDAS-D e não inventam anexo, faixa ou RBT12.
+ * - Se a competência não possuir fonte cadastrada, o motor opera FAIL-CLOSED
  *   lançando NATIONAL_PTOTTRIBSN_SOURCE_MISSING.
  */
 
@@ -37,11 +39,16 @@ function validateRateEvidenceRecord(record, expectedKey) {
   if (!record || typeof record !== 'object') {
     throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Registro de alíquota inválido para '${expectedKey}'.`);
   }
-  for (const field of REQUIRED_EVIDENCE_FIELDS) {
+  const userDeclared = record.source_type === 'USER_DECLARATION';
+  const fields = userDeclared ? REQUIRED_EVIDENCE_FIELDS.filter(f => !['anexo', 'rbt12', 'faixa'].includes(f)) : REQUIRED_EVIDENCE_FIELDS;
+  for (const field of fields) {
     const val = record[field];
     if (val === undefined || val === null || String(val).trim() === '') {
       throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Campo de evidência obrigatório '${field}' ausente para competência '${expectedKey}'.`);
     }
+  }
+  if (userDeclared && (record.competencia !== expectedKey || record.source_period !== expectedKey || !/^chat:[a-z0-9-]+$/i.test(record.source_document_id))) {
+    throw new Error(`NATIONAL_PTOTTRIBSN_SOURCE_INVALID: Declaração do usuário sem referência ou competência específica válida para '${expectedKey}'.`);
   }
   const num = Number(record.pTotTribSN);
   const nominalNum = Number(record.aliquota_nominal);
@@ -56,9 +63,9 @@ function validateRateEvidenceRecord(record, expectedKey) {
   }
   return {
     competencia: String(record.competencia).trim(),
-    anexo: String(record.anexo).trim(),
-    rbt12: String(record.rbt12).trim(),
-    faixa: Number(record.faixa),
+    anexo: userDeclared ? null : String(record.anexo).trim(),
+    rbt12: userDeclared ? null : String(record.rbt12).trim(),
+    faixa: userDeclared ? null : Number(record.faixa),
     aliquota_nominal: nominalNum.toFixed(2),
     pTotTribSN: num.toFixed(2),
     source_type: String(record.source_type).trim(),
