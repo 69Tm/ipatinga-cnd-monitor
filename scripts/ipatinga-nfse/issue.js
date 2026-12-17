@@ -44,7 +44,6 @@ const {
   markNationalIssued,
   markNationalRejected,
   markNationalTimeout,
-  markNationalFailedSafe,
   buildOfficialDpsId
 } = require('./national-ledger');
 const { validateNationalDpsAgainstOfficialXsd } = require('./xsd-validator');
@@ -798,15 +797,18 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
       dryRun: false
     });
   } catch (err) {
-    if (err.message && err.message.includes('TIMEOUT')) {
-      nationalEntry = await markNationalTimeout(nationalEntry, { error: err.message }, dependencies);
-    } else {
-      nationalEntry = await markNationalFailedSafe(nationalEntry, { error: err.message }, dependencies);
-    }
-    throw err;
+    // Após marcar SUBMITTING não é possível provar que o provedor não recebeu a DPS.
+    // Preserva a incerteza para reconciliação e não registra corpo ou segredo do erro.
+    await markNationalTimeout(nationalEntry, { error: 'NATIONAL_SUBMISSION_OUTCOME_UNKNOWN' }, dependencies);
+    throw new Error('NATIONAL_SUBMISSION_OUTCOME_UNKNOWN');
   }
 
-  if (submitResult.status === 'ISSUED') {
+  if (submitResult.status === 'ISSUED' || submitResult.status === 'RECONCILED_AFTER_TIMEOUT') {
+    if (!/^[A-Z0-9]{50}$/.test(String(submitResult.chaveAcesso || '')) || !/^\d+$/.test(String(submitResult.nfseNumero || ''))) {
+      await markNationalTimeout(nationalEntry, { error: 'NATIONAL_RESPONSE_IDENTITY_INCOMPLETE' }, dependencies);
+      return { status: 'UNKNOWN_AFTER_TIMEOUT', environment, requestId, itemIndex, provider: 'NATIONAL_ISSUER',
+        dpsId: dpsData.dpsId, newRps: 0, newNfse: 0, newProviderWrites: 1 };
+    }
     nationalEntry = await markNationalIssued(nationalEntry, {
       nfseNumero: submitResult.nfseNumero,
       nfseChave: submitResult.chaveAcesso,
