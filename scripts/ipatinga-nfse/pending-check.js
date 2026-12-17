@@ -3,6 +3,7 @@
 // Gate REST sem dependências: falha de leitura nunca significa ledger vazio.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { planNationalWork, parseNationalLedgerRows } = require('./national-work-plan');
 
 const ELIGIBLE = new Set(['PROVIDER_INFRA_UNAVAILABLE', 'SUBMITTED_ASYNC_PROCESSING', 'UNKNOWN_AFTER_TIMEOUT']);
 const HEADERS = ['environment', 'request_id', 'item_index', 'rps_numero', 'rps_serie', 'rps_tipo', 'status'];
@@ -71,11 +72,19 @@ async function checkPending(env = process.env, fetchImpl = fetch) {
   if (!token || typeof token.access_token !== 'string' || !token.access_token) {
     throw new Error('GOOGLE_TOKEN_INVALID');
   }
-  const range = mode === 'national' ? "'Ledger NFS-e Nacional'!A:G" : 'RPS!A:G';
+  const range = mode === 'national' ? "'Ledger NFS-e Nacional'!A:S" : 'RPS!A:G';
   const sheet = await readJson(fetchImpl,
     'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(env.NFE_SPREADSHEET_ID) + '/values/' + (mode === 'national' ? encodeURIComponent(range) : range),
     { headers: { Authorization: 'Bearer ' + token.access_token } }, 'GOOGLE_SHEETS');
-  return countPending(sheet && sheet.values, mode);
+  if (mode !== 'national') return countPending(sheet && sheet.values, mode);
+  const rows = sheet && sheet.values;
+  countPending(rows, mode);
+  const docs = await readJson(fetchImpl,
+    'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(env.NFE_SPREADSHEET_ID) + '/values/' + encodeURIComponent("'Documentos NFS-e'!A:I"),
+    { headers: { Authorization: 'Bearer ' + token.access_token } }, 'GOOGLE_SHEETS');
+  const entries = parseNationalLedgerRows(rows);
+  const plan = planNationalWork(entries, docs && docs.values);
+  return plan.reconcile.length + plan.archive.length;
 }
 
 async function run(env = process.env, fetchImpl = fetch, write = fs.appendFileSync) {
