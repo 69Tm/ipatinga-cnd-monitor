@@ -17,6 +17,11 @@ async function main() {
     const result = await adn.getEvents({ accessKey:key, certData });
     const code = String(result.body || '').match(/E\d{4}/)?.[0] || 'NONE';
     console.log(`ADN_EVENTS_STATUS=${Number(result.statusCode)} CODE=${code}`);
+    try {
+      const p = JSON.parse(String(result.body || ''));
+      const shape = Array.isArray(p) ? `ARRAY_LENGTH_${p.length}` : p && typeof p === 'object' ? `OBJECT_KEYS_${Object.keys(p).sort().join('_')}` : 'OTHER';
+      console.log(`ADN_EVENTS_SHAPE=${shape}`);
+    } catch (_) { console.log('ADN_EVENTS_SHAPE=NON_JSON'); }
     for (const type of ['101101','105102']) {
       const r = await executeHttpRequest({ method:'GET', url:`${DEFAULT_SEFIN_RESTRICTED_URL}/nfse/${key}/eventos/${type}`, certData, timeout:15000 });
       const c = String(r.body || '').match(/E\d{4}/)?.[0] || 'NONE';
