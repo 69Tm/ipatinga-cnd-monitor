@@ -1,4 +1,5 @@
 'use strict';
+const zlib = require('zlib');
 const { loadCertificate, cleanupCertificate } = require('./certificate');
 const { loadNationalLedger } = require('./national-ledger');
 const { createNationalIssuerProvider, executeHttpRequest, DEFAULT_SEFIN_RESTRICTED_URL, DEFAULT_ADN_RESTRICTED_URL } = require('./national-emissor-provider');
@@ -24,6 +25,17 @@ async function main() {
       const lot = p?.LoteDFe;
       console.log(`ADN_LOT_SHAPE=${Array.isArray(lot) ? 'ARRAY_LENGTH_' + lot.length : lot === null ? 'NULL' : typeof lot}`);
       if (Array.isArray(lot) && lot.length) console.log(`ADN_LOT_ITEM_KEYS=${Object.keys(lot[0] || {}).sort().join('_')}`);
+      if (Array.isArray(lot)) for (const item of lot) {
+        const type = String(item.TipoDocumento || '');
+        console.log(`ADN_DOCUMENT_TYPE=${/^[A-Za-z0-9_-]{1,30}$/.test(type) ? type : 'OTHER'}`);
+        console.log(`ADN_KEY_MATCH=${String(item.ChaveAcesso || '').toUpperCase() === key}`);
+        let xml = String(item.ArquivoXml || '');
+        if (!xml.startsWith('<')) {
+          try { const b = Buffer.from(xml, 'base64'); try { xml = zlib.gunzipSync(b).toString('utf8'); } catch (_) { xml = b.toString('utf8'); } } catch (_) { xml = ''; }
+        }
+        const eventTypes = [...new Set((xml.match(/e\d{6}/g) || []).map(s => s.slice(1)))].sort();
+        console.log(`ADN_EVENT_TYPES=${eventTypes.length ? eventTypes.join(',') : 'NONE'}`);
+      }
       const errors = p?.Erros;
       console.log(`ADN_ERRORS_SHAPE=${Array.isArray(errors) ? 'ARRAY_LENGTH_' + errors.length : errors === null ? 'NULL' : typeof errors}`);
       const status = String(p?.StatusProcessamento ?? '');
