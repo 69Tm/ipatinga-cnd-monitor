@@ -819,7 +819,15 @@ async function run() {
   assert.notStrictEqual(rate08.pTotTribSN, '7.53', 'DAS/RPA efetiva não deve determinar pTotTribSN');
   assert.ok(rate08.source_document_id.includes('EXTRATO 08.2026.pdf'));
 
-  // 3.2 Meses sem PGDAS-D documentado (09/2026, 10/2026, 11/2026, 12/2026, 01/2020) falham fechado
+  const declaration = { competencia: '2026-11', aliquota_nominal: '11.20', pTotTribSN: '11.20', source_type: 'USER_DECLARATION', source_document_id: 'chat:example', source_period: '2026-11', validated_at: '2026-12-17T00:00:00Z' };
+  const rate11 = resolveSimplesNacionalRate({ competencia: '11/2026', envJson: JSON.stringify({ '2026-11': declaration }) });
+  assert.strictEqual(rate11.pTotTribSN, '11.20');
+  assert.strictEqual(rate11.source_type, 'USER_DECLARATION');
+  assert.strictEqual(rate11.rbt12, null);
+  assert.strictEqual(rate11.anexo, null);
+  assert.strictEqual(rate11.faixa, null);
+  assert.throws(() => resolveSimplesNacionalRate({ competencia: '10/2026', envJson: JSON.stringify({ '2026-10': { ...rate11, competencia: '2026-10' } }) }), /NATIONAL_PTOTTRIBSN_SOURCE_INVALID/);
+  // Competências sem evidência permanecem bloqueadas.
   for (const missingComp of ['09/2026', '2026-10-01', '11/2026', '12/2026', '01/2020']) {
     assert.throws(() => {
       resolveSimplesNacionalRate({ competencia: missingComp });
@@ -849,7 +857,7 @@ async function run() {
   });
   assert.ok(dpsWithBoth.xml.includes('<pAliq>5.00</pAliq>'));
   assert.ok(dpsWithBoth.xml.includes('<pTotTribSN>11.20</pTotTribSN>'));
-  console.log('   ✓ GATE 3 PASS: pTotTribSN nominal (11.20% Anexo III), fail-closed 09-12/2026 e separação estrita validados');
+  console.log('   ✓ GATE 3 PASS: alíquota declarada para 11/2026 e fail-closed para competências sem evidência');
 
   // =========================================================================
   // 14. GATE 2 — EXACTLY-ONCE REAL & RECONCILIAÇÃO DE TIMEOUT (SEM RPS)
