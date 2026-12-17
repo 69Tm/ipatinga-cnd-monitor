@@ -72,7 +72,7 @@ function buildCanonicalHmacString({
 /**
  * Envia requisição HTTP POST seguindo redirects (necessário para Apps Script 302 echo)
  */
-function httpRequestWithRedirects(targetUrl, options, postData, maxRedirects = 5) {
+function httpRequestWithRedirects(targetUrl, options, postData, maxRedirects = 5, deadline = Date.now() + 30000) {
   return new Promise((resolve, reject) => {
     if (maxRedirects < 0) {
       return reject(new Error('TOO_MANY_REDIRECTS: Limite de redirecionamentos excedido.'));
@@ -92,17 +92,22 @@ function httpRequestWithRedirects(targetUrl, options, postData, maxRedirects = 5
       }
     };
 
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return reject(new Error('CALLBACK_TIMEOUT'));
     const req = client.request(reqOptions, (res) => {
       // Se for redirect 301, 302, 303, 307, 308
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         const redirectUrl = new URL(res.headers.location, targetUrl).toString();
         // Para 302/303 do Google Apps Script, o redirect para echo deve ser GET sem postData
-        return resolve(httpRequestWithRedirects(redirectUrl, { method: 'GET', headers: {} }, '', maxRedirects - 1));
+        clearTimeout(timer);
+        res.resume();
+        return resolve(httpRequestWithRedirects(redirectUrl, { method: 'GET', headers: {} }, '', maxRedirects - 1, deadline));
       }
 
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => {
+        clearTimeout(timer);
         resolve({
           statusCode: res.statusCode,
           headers: res.headers,
@@ -111,7 +116,8 @@ function httpRequestWithRedirects(targetUrl, options, postData, maxRedirects = 5
       });
     });
 
-    req.on('error', reject);
+    const timer = setTimeout(() => { req.destroy(); reject(new Error('CALLBACK_TIMEOUT')); }, remaining);
+    req.on('error', err => { clearTimeout(timer); reject(err); });
     if (options.method === 'POST' && postData) {
       req.write(postData);
     }
@@ -200,7 +206,9 @@ async function sendOfficialDocumentCallback({
     return await dependencies.httpPost({ url: callbackUrl, headers, postData, payload, canonicalString });
   }
 
-  const httpRes = await httpRequestWithRedirects(callbackUrl, { method: 'POST', headers }, postData);
+  const timeoutMs = dependencies.callbackTimeoutMs ?? 30000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('CALLBACK_TIMEOUT_INVALID');
+  const httpRes = await httpRequestWithRedirects(callbackUrl, { method: 'POST', headers }, postData, 5, Date.now() + timeoutMs);
   let resBody;
   try {
     resBody = JSON.parse(httpRes.data);

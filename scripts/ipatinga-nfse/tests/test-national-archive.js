@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
+const http = require('http');
 const { fetchNationalOfficialDocument, sendOfficialDocumentCallback } = require('../documents');
 
 async function run() {
@@ -37,6 +38,20 @@ async function run() {
   assert.strictEqual(posted.payload.source, 'SEFIN_NACIONAL');
   assert.strictEqual(posted.payload.rps_numero, '');
   assert.strictEqual(posted.payload.signature, crypto.createHmac('sha256', 'test').update(posted.canonicalString).digest('hex'));
+
+  // Uma ponte sem resposta não pode manter o workflow fiscal bloqueado indefinidamente.
+  const server = http.createServer((req, res) => {
+    if (req.url === '/redirect') { res.writeHead(302, { Location: '/hang' }); res.end(); }
+    if (req.url === '/partial') { res.writeHead(200); res.write('{'); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    for (const route of ['/hang', '/redirect', '/partial']) {
+      await assert.rejects(() => sendOfficialDocumentCallback({ callbackUrl: `http://127.0.0.1:${server.address().port}${route}`,
+        callbackSecret: 'test', requestId: 'req1', rpsNumero: '', nfseNumero: '7', codigoVerificacao: key,
+        rawOfficialBytes: bytes, sha256: sha, fileName: 'nfse.xml' }, { callbackTimeoutMs: 100 }), /CALLBACK_TIMEOUT/);
+    }
+  } finally { await new Promise(resolve => server.close(resolve)); }
 
   const rows = [['request_id','item_index','rps_numero','nfse_numero','tipo','source','drive_file_id','sha256','status','created_at','error']];
   const ledgerRows = [['environment','request_id','item_index','status','nfse_numero','nfse_chave'], ['production','req1','1','ISSUED','7',key]];
