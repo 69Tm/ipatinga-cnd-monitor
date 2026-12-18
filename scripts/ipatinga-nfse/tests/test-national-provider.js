@@ -1029,6 +1029,7 @@ async function run() {
     provider: { headDps: async () => ({ exists: false, statusCode: 404 }),
       submit: async ({ dpsId }) => { writes++; assert.strictEqual(dpsId, officialDpsId); return { status: 'ISSUED', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }; } } };
   const previousRetryId = process.env.INPUT_SUPERVISED_RETRY_DPS_ID;
+  const previousSixthId = process.env.INPUT_SUPERVISED_SIXTH_DPS_ID;
   try {
     process.env.INPUT_SUPERVISED_RETRY_DPS_ID = officialDpsId;
     retryPut('attempt_count', '5');
@@ -1067,9 +1068,22 @@ async function run() {
         submit: async ({ dpsXml, dpsId }) => { assert.strictEqual(dpsId, officialDpsId); assert.ok(!dpsXml.includes('<cTribMun>')); assert.ok(!dpsXml.includes('<IM>')); observedXml = true; return { status: 'ISSUED', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }; } } } });
     assert.strictEqual(municipalRetry.status, 'ISSUED');
     assert.strictEqual(observedXml, true);
+    retryPut('status', 'REJECTED_CORRECTABLE');
+    retryPut('attempt_count', '5');
+    const sixthWithoutApproval = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData, dependencies: retryDeps });
+    assert.strictEqual(sixthWithoutApproval.status, 'RECONCILIATION_REQUIRED');
+    process.env.INPUT_SUPERVISED_SIXTH_DPS_ID = officialDpsId;
+    const sixthWithApproval = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData,
+      dependencies: { ...retryDeps, waitForNationalClock: async () => {} } });
+    assert.strictEqual(sixthWithApproval.status, 'ISSUED');
+    retryPut('status', 'REJECTED_CORRECTABLE');
+    const seventhBlocked = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData, dependencies: retryDeps });
+    assert.strictEqual(seventhBlocked.status, 'RECONCILIATION_REQUIRED');
   } finally {
     if (previousRetryId === undefined) delete process.env.INPUT_SUPERVISED_RETRY_DPS_ID;
     else process.env.INPUT_SUPERVISED_RETRY_DPS_ID = previousRetryId;
+    if (previousSixthId === undefined) delete process.env.INPUT_SUPERVISED_SIXTH_DPS_ID;
+    else process.env.INPUT_SUPERVISED_SIXTH_DPS_ID = previousSixthId;
   }
   console.log('   ✓ TIMEOUT RECOVERY PASS: Reconciliado para ISSUED sem RPS e sem novo POST');
 
