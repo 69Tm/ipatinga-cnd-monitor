@@ -25,16 +25,16 @@ async function validateCancellationXml(xml, certData) {
   try {
     const xmlPath = path.join(tmp, 'request.xml');
     const keyPath = path.join(tmp, 'public-key.pem');
-    // KeyInfo fica fora de SignedInfo e do elemento assinado. Removê-lo da
+    // KeyInfo fica fora de SignedInfo e do elemento assinado. Substituí-lo na
     // cópia de verificação obriga xmlsec a usar apenas a chave do A1 carregado,
     // sem depender da cadeia ICP-Brasil instalada no runner.
     const keyInfos = xml.match(/<KeyInfo(?:\s[^>]*)?>[\s\S]*?<\/KeyInfo>/g) || [];
     if (keyInfos.length !== 1) throw new Error('CANCEL_KEYINFO_INVALID');
-    const verificationXml = xml.replace(keyInfos[0], '');
+    const verificationXml = xml.replace(keyInfos[0], '<KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><KeyName>pinned-a1</KeyName></KeyInfo>');
     const publicKey = new X509Certificate(certData.pemCert).publicKey.export({ type: 'spki', format: 'pem' });
     fs.writeFileSync(xmlPath, verificationXml, { mode: 0o600 });
     fs.writeFileSync(keyPath, publicKey, { mode: 0o600 });
-    const result = spawnSync('xmlsec1', ['--verify', '--pubkey-pem', keyPath, '--id-attr:Id', 'infPedReg', xmlPath], { encoding: 'utf8' });
+    const result = spawnSync('xmlsec1', ['--verify', '--pubkey-pem:pinned-a1', keyPath, '--id-attr:Id', 'infPedReg', xmlPath], { encoding: 'utf8' });
     if (result.error || result.status !== 0) {
       if (process.env.NODE_ENV === 'test') console.error(String(result.stderr || result.error || '').slice(0, 1200));
       throw new Error('CANCEL_XMLSEC_VERIFY_FAILED');
