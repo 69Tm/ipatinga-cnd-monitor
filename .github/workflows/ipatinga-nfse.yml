@@ -67,6 +67,11 @@ on:
         required: false
         default: ''
         type: string
+      supervised_sixth_dps_id:
+        description: 'Exceção supervisionada: DPS específica para sexta tentativa após rejeição'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: nfse-production-mutation
@@ -123,6 +128,7 @@ jobs:
           INPUT_ITEM_INDEX: ${{ github.event.inputs.item_index }}
           INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
           INPUT_SUPERVISED_RETRY_DPS_ID: ${{ github.event.inputs.supervised_retry_dps_id }}
+          INPUT_SUPERVISED_SIXTH_DPS_ID: ${{ github.event.inputs.supervised_sixth_dps_id }}
         run: node main.js
 
       - name: Upload Relatório de Execução como Artefato

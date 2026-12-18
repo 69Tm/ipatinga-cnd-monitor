@@ -589,7 +589,10 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     }
 
     if (nationalEntry.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE) {
-      if (Number(nationalEntry.attempt_count) >= MAX_ATTEMPTS) {
+      const approvedSixth = !dryRun && Number(nationalEntry.attempt_count) === MAX_ATTEMPTS &&
+        process.env.INPUT_SUPERVISED_SIXTH_DPS_ID === nationalEntry.dps_id &&
+        String(nationalEntry.provider_error_codes || '').split(',').includes('E0120');
+      if (Number(nationalEntry.attempt_count) >= MAX_ATTEMPTS && !approvedSixth) {
         return { status: 'RECONCILIATION_REQUIRED', environment, requestId, itemIndex,
           dpsId: nationalEntry.dps_id, message: 'Limite de tentativas atingido.', newProviderWrites: 0 };
       }
