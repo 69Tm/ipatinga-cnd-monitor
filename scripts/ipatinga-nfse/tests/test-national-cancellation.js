@@ -28,7 +28,10 @@ async function run() {
   const load = name => ({ fileName: name, contents: fs.readFileSync(path.join(dir, name), 'utf8') });
   const validation = await validateXML({ xml: [{ fileName: 'pedido.xml', contents: result.xml }], schema: [load('pedRegEvento_v1.01.xsd')], preload: ['tiposEventos_v1.01.xsd', 'tiposComplexos_v1.01.xsd', 'tiposSimples_v1.01.xsd', 'xmldsig-core-schema.xsd'].map(load) });
   assert.ok(validation.valid, JSON.stringify(validation.errors));
-  if (process.env.GITHUB_ACTIONS === 'true') await validateCancellationXml(result.xml, certData);
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    process.env.NODE_ENV = 'test';
+    try { await validateCancellationXml(result.xml, certData); } finally { delete process.env.NODE_ENV; }
+  }
   let record = null; let posts = 0;
   const store = { read: async () => record, record: async (_, status) => { record = { status }; } };
   const eventXml = `<evento><infEvento Id="EVT${params.accessKey}101101001"><nSeqEvento>001</nSeqEvento><pedRegEvento><infPedReg><chNFSe>${params.accessKey}</chNFSe><e101101/></infPedReg></pedRegEvento></infEvento></evento>`;
