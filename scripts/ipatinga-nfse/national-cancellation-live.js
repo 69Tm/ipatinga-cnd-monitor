@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { X509Certificate } = require('crypto');
 const { validateXML } = require('xmllint-wasm');
 const { CONFIG } = require('./config');
 const { loadNationalLedger, findNationalLedgerEntry } = require('./national-ledger');
@@ -23,10 +24,17 @@ async function validateCancellationXml(xml, certData) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nfse-event-'));
   try {
     const xmlPath = path.join(tmp, 'request.xml');
-    const certPath = path.join(tmp, 'cert.pem');
-    fs.writeFileSync(xmlPath, xml, { mode: 0o600 });
-    fs.writeFileSync(certPath, certData.pemCert, { mode: 0o600 });
-    const result = spawnSync('xmlsec1', ['--verify', '--trusted-pem', certPath, '--id-attr:Id', 'infPedReg', xmlPath], { encoding: 'utf8' });
+    const keyPath = path.join(tmp, 'public-key.pem');
+    // KeyInfo fica fora de SignedInfo e do elemento assinado. Removê-lo da
+    // cópia de verificação obriga xmlsec a usar apenas a chave do A1 carregado,
+    // sem depender da cadeia ICP-Brasil instalada no runner.
+    const keyInfos = xml.match(/<KeyInfo(?:\s[^>]*)?>[\s\S]*?<\/KeyInfo>/g) || [];
+    if (keyInfos.length !== 1) throw new Error('CANCEL_KEYINFO_INVALID');
+    const verificationXml = xml.replace(keyInfos[0], '');
+    const publicKey = new X509Certificate(certData.pemCert).publicKey.export({ type: 'spki', format: 'pem' });
+    fs.writeFileSync(xmlPath, verificationXml, { mode: 0o600 });
+    fs.writeFileSync(keyPath, publicKey, { mode: 0o600 });
+    const result = spawnSync('xmlsec1', ['--verify', '--pubkey-pem', keyPath, '--id-attr:Id', 'infPedReg', xmlPath], { encoding: 'utf8' });
     if (result.error || result.status !== 0) {
       if (process.env.NODE_ENV === 'test') console.error(String(result.stderr || result.error || '').slice(0, 1200));
       throw new Error('CANCEL_XMLSEC_VERIFY_FAILED');
