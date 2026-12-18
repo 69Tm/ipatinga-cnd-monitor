@@ -1,0 +1,61 @@
+name: Cancelamento supervisionado NFS-e Nacional
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: ID da demanda
+        required: true
+        type: string
+      item_index:
+        description: Índice do item
+        required: true
+        default: '1'
+        type: string
+      access_key:
+        description: Chave de acesso da nota a cancelar
+        required: true
+        type: string
+      reason:
+        description: Justificativa fiscal verdadeira para o cancelamento
+        required: true
+        type: string
+      environment:
+        description: Ambiente fiscal
+        required: true
+        default: homologation
+        type: choice
+        options:
+          - homologation
+          - production
+concurrency:
+  group: nfse-production-mutation
+  cancel-in-progress: false
+jobs:
+  cancellation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xmlsec1 libxml2-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+      - working-directory: scripts/ipatinga-nfse
+        run: npm ci
+      - working-directory: scripts/ipatinga-nfse
+        run: node tests/test-national-cancellation.js
+      - working-directory: scripts/ipatinga-nfse
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
+          DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '16Dw9pUbpv_ViCP6a2MAgUbW1h37t3859' }}
+          NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
+          NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
+          NATIONAL_PRODUCTION_WRITE_ENABLED: ${{ vars.NATIONAL_PRODUCTION_WRITE_ENABLED || 'false' }}
+          NFE_ISSUE_KILL_SWITCH: ${{ vars.NFE_ISSUE_KILL_SWITCH || 'false' }}
+          INPUT_REQUEST_ID: ${{ inputs.request_id }}
+          INPUT_ITEM_INDEX: ${{ inputs.item_index }}
+          INPUT_ACCESS_KEY: ${{ inputs.access_key }}
+          INPUT_CANCELLATION_REASON: ${{ inputs.reason }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+        run: node national-cancellation-live.js
