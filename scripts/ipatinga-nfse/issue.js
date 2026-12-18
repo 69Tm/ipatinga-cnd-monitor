@@ -5,7 +5,7 @@ const https = require('https');
 const http = require('http');
 const { URL } = require('url');
 const { CONFIG, sanitize } = require('./config');
-const { readSheetValues, appendSheetValues, updateSheetValues } = require('./google');
+const { readSheetValues, appendSheetValues, updateSheetValues, batchUpdateSheetValues } = require('./google');
 const {
   ensureLedgerSheet,
   loadLedger,
@@ -755,10 +755,11 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     let sheetWritebacks = 0;
     if (candidate && candidate.rowIndex) {
       try {
-        const update = dependencies.updateSheetValues || updateSheetValues;
+        const update = dependencies.batchUpdateSheetValues || batchUpdateSheetValues;
         const nowIso = new Date().toISOString();
-        await update(spreadsheetId, `${CONFIG.SHEETS.TABS.DEMANDAS}!I${candidate.rowIndex}:O${candidate.rowIndex}`, [
-          ['DRY_RUN_SUCCESS', '', '', '', 'E2E_DRY_RUN_VALIDATED', nowIso, '']
+        await update(spreadsheetId, [
+          { range: `${CONFIG.SHEETS.TABS.DEMANDAS}!I${candidate.rowIndex}`, values: [['DRY_RUN_SUCCESS']] },
+          { range: `${CONFIG.SHEETS.TABS.DEMANDAS}!M${candidate.rowIndex}:O${candidate.rowIndex}`, values: [['E2E_DRY_RUN_VALIDATED', nowIso, '']] }
         ]);
         sheetWritebacks = 1;
       } catch (errWriteBack) {
@@ -1328,11 +1329,12 @@ async function issueNfse({ requestId, itemIndex = 1, certData, dryRun = false },
     let sheetWritebacks = 0;
     if (candidate && candidate.rowIndex) {
       try {
-        const update = dependencies.updateSheetValues || updateSheetValues;
+        const update = dependencies.batchUpdateSheetValues || batchUpdateSheetValues;
         const nowIso = new Date().toISOString();
         // Atualiza Col I (Status = DRY_RUN_SUCCESS), Col M (Estado pipeline = E2E_DRY_RUN_VALIDATED), Col N (Timestamp), Col O (Erro = '')
-        await update(spreadsheetId, `${CONFIG.SHEETS.TABS.DEMANDAS}!I${candidate.rowIndex}:O${candidate.rowIndex}`, [
-          ['DRY_RUN_SUCCESS', '', '', '', 'E2E_DRY_RUN_VALIDATED', nowIso, '']
+        await update(spreadsheetId, [
+          { range: `${CONFIG.SHEETS.TABS.DEMANDAS}!I${candidate.rowIndex}`, values: [['DRY_RUN_SUCCESS']] },
+          { range: `${CONFIG.SHEETS.TABS.DEMANDAS}!M${candidate.rowIndex}:O${candidate.rowIndex}`, values: [['E2E_DRY_RUN_VALIDATED', nowIso, '']] }
         ]);
         sheetWritebacks = 1;
       } catch (errWriteBack) {

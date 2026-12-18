@@ -91,6 +91,7 @@ async function run() {
   assert.strictEqual(parsed.codigoVerificacao, 'ABC123XYZ');
 
   // 3. Testa issueNfse em DRY-RUN
+  let legacyDryRanges;
   const dryResult = await issueNfse({
     requestId: 'req-test-homolog',
     itemIndex: 1,
@@ -99,13 +100,17 @@ async function run() {
   }, {
     readSheetValues: mockSheetReader(),
     createSheetIfNotExists: async () => true,
-    updateSheetValues: async () => {}
+    batchUpdateSheetValues: async (_id, data) => { legacyDryRanges = data; }
   });
 
   assert.strictEqual(dryResult.status, 'DRY_RUN_SUCCESS');
   assert.strictEqual(dryResult.gerarNfseCalls, 0);
   assert.strictEqual(dryResult.fiscalWrites, 0);
   assert.strictEqual(dryResult.sheetWritebacks, 1);
+  assert.match(legacyDryRanges[0].range, /^Demandas!I\d+$/);
+  assert.match(legacyDryRanges[1].range, /^Demandas!M\d+:O\d+$/);
+  assert.deepStrictEqual(legacyDryRanges[0].values, [['DRY_RUN_SUCCESS']]);
+  assert.strictEqual(legacyDryRanges[1].values[0][0], 'E2E_DRY_RUN_VALIDATED');
   assert.strictEqual(dryResult.xsdValidation, 'VALIDATED_OFFICIAL_XSD');
   assert.strictEqual(dryResult.xmlSignature, 'VALIDATED_XMLDSIG_C14N');
   assert.ok(dryResult.xmlSha256);
@@ -120,7 +125,7 @@ async function run() {
     }, {
       readSheetValues: mockSheetReader(),
       createSheetIfNotExists: async () => true,
-      updateSheetValues: async () => { throw new Error('API_QUOTA_EXCEEDED'); }
+      batchUpdateSheetValues: async () => { throw new Error('API_QUOTA_EXCEEDED'); }
     });
   }, /DRY_RUN_WRITEBACK_FAILED/, 'Dry-run deve falhar se o write-back na planilha falhar');
 
@@ -358,6 +363,7 @@ async function run() {
   assert.strictEqual(currentLedgerCreateCalls, 0);
 
   let currentDryRunUpdatedRows = 0;
+  let nationalDryRanges;
   const currentDryRun = await issueNfseEngine({ requestId: 'new-current-request', itemIndex: 1, certData, dryRun: true }, {
     issueDate: '2026-10-21',
     readSheetValues: mockSheetReader({
@@ -367,13 +373,15 @@ async function run() {
       ]
     }),
     createSheetIfNotExists: async () => { currentLedgerCreateCalls++; },
-    updateSheetValues: async () => { currentDryRunUpdatedRows++; },
+    batchUpdateSheetValues: async (_id, data) => { currentDryRunUpdatedRows++; nationalDryRanges = data; },
     callSoapOperation: async () => { throw new Error('ABRASF write must not run'); }
   });
   assert.strictEqual(currentDryRun.status, 'DRY_RUN_SUCCESS');
   assert.strictEqual(currentDryRun.provider, 'NATIONAL_ISSUER');
   assert.strictEqual(currentLedgerCreateCalls, 0);
   assert.strictEqual(currentDryRunUpdatedRows, 1);
+  assert.match(nationalDryRanges[0].range, /^Demandas!I\d+$/);
+  assert.match(nationalDryRanges[1].range, /^Demandas!M\d+:O\d+$/);
 
   // 10. Testa pending_check (checkPendingEntries)
   const rpsPendingSample = [
