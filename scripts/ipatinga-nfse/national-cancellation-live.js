@@ -26,7 +26,7 @@ async function validateCancellationXml(xml, certData) {
     const certPath = path.join(tmp, 'cert.pem');
     fs.writeFileSync(xmlPath, xml, { mode: 0o600 });
     fs.writeFileSync(certPath, certData.pemCert, { mode: 0o600 });
-    const result = spawnSync('xmlsec1', ['--verify', '--pubkey-cert-pem', certPath, '--id-attr:Id', 'infPedReg', xmlPath], { encoding: 'utf8' });
+    const result = spawnSync('xmlsec1', ['--verify', '--trusted-pem', certPath, '--id-attr:Id', 'infPedReg', xmlPath], { encoding: 'utf8' });
     if (result.error || result.status !== 0) {
       if (process.env.NODE_ENV === 'test') console.error(String(result.stderr || result.error || '').slice(0, 1200));
       throw new Error('CANCEL_XMLSEC_VERIFY_FAILED');
