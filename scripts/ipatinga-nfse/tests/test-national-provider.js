@@ -219,6 +219,7 @@ async function run() {
   const builtHic = buildNationalDpsXml(hicCandidate);
   assert.throws(() => buildNationalDpsXml({ ...hicCandidate, schemaVersion: '1.02' }), /NATIONAL_DESTINATION_REQUIRES_REVIEW/);
   const v102 = buildNationalDpsXml({ ...hicCandidate, schemaVersion: '1.02', indDest: '0' });
+  assert.ok(v102.xml.includes('<finNFSe>0</finNFSe>'), 'Layout v1.02 deve preservar finNFSe');
   assert.ok(v102.xml.includes('<indDest>0</indDest>'));
   const providerDown = createNationalIssuerProvider({ schemaVersion: '1.02', transport: async () => ({ statusCode: 503, body: '{"erros":[{"codigo":"E123","descricao":"private"}]}' }) });
   await assert.rejects(() => providerDown.submit({ dpsXml: v102.xml, dpsId: v102.dpsId, certData }), e => e.message === 'NATIONAL_SUBMIT_HTTP_503');
@@ -479,7 +480,7 @@ async function run() {
   assert.ok(unifiedBuilt.xml.includes('<cLocPrestacao>3128006</cLocPrestacao>'), 'XML deve conter município de prestação Guanhães');
   assert.ok(unifiedBuilt.xml.includes('<xLgr>CAPITAO BERNARDO</xLgr>'), 'XML deve conter logradouro do tomador');
   assert.ok(unifiedBuilt.xml.includes('<cTribNac>040301</cTribNac>'), 'XML deve conter cTribNac');
-  assert.ok(unifiedBuilt.xml.includes('<finNFSe>0</finNFSe>'), 'XML deve conter finNFSe=0 para conformidade RTC/SEFIN');
+  assert.ok(!unifiedBuilt.xml.includes('<finNFSe>'), 'SEFIN produção v1.01 rejeita finNFSe no infDPS');
 
   const xsdCheck = await validateNationalDpsAgainstOfficialXsd(unifiedBuilt.xml);
   assert.strictEqual(xsdCheck.valid, true, `XML unificado deve validar 100% no XSD v1.01 oficial: ${xsdCheck.errors.join('; ')}`);
