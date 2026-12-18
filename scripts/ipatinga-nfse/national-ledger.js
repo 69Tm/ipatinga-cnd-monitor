@@ -976,9 +976,10 @@ async function markNationalIssued(entry, { nfseNumero, nfseChave, protocolo, xml
 }
 
 async function markNationalRejected(entry, { errorCodes, message }, dependencies = {}) {
+  const codes = [...new Set(`${entry.provider_error_codes || ''},${errorCodes || ''}`.split(',').map(code => code.trim()).filter(Boolean))].join(',');
   return updateNationalEntry(entry, {
     status: NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE,
-    provider_error_codes: String(errorCodes || ''),
+    provider_error_codes: codes,
     provider_message: String(message || ''),
     error: String(message || '')
   }, dependencies);

@@ -701,6 +701,11 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     candidate.codigoTribMunicipal = '';
     console.log('[NATIONAL] E0314: omitindo desdobramento municipal opcional rejeitado pela SEFIN.');
   }
+  if (nationalEntry?.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE &&
+      String(nationalEntry.provider_error_codes || '').split(',').includes('E0120')) {
+    candidate.omitNationalProviderIm = true;
+    console.log('[NATIONAL] E0120: omitindo inscrição municipal rejeitada pela SEFIN.');
+  }
 
   // O teste restrito usa 1.02. Produção continua na versão previamente configurada.
   const schemaVersion = dependencies.schemaVersion || '1.01';
