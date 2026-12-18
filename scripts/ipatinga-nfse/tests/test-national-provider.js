@@ -1037,6 +1037,20 @@ async function run() {
     const retryResult = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData, dependencies: retryDeps });
     assert.strictEqual(retryResult.status, 'ISSUED');
     assert.strictEqual(writes, 1);
+    retryPut('status', 'REJECTED_CORRECTABLE');
+    retryPut('attempt_count', '3');
+    retryPut('provider_error_codes', 'E0008');
+    let waited = 0;
+    const rejectedRetry = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData,
+      dependencies: { ...retryDeps, waitForNationalClock: async ms => { waited = ms; } } });
+    assert.strictEqual(rejectedRetry.status, 'ISSUED');
+    assert.strictEqual(waited, 90000);
+    assert.strictEqual(writes, 2);
+    retryPut('status', 'REJECTED_CORRECTABLE');
+    const cannotReconcile = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData,
+      dependencies: { ...retryDeps, provider: { ...retryDeps.provider, headDps: async () => ({ exists: false, statusCode: 503 }) } } });
+    assert.strictEqual(cannotReconcile.status, 'RECONCILIATION_REQUIRED');
+    assert.strictEqual(writes, 2);
   } finally {
     if (previousRetryId === undefined) delete process.env.INPUT_SUPERVISED_RETRY_DPS_ID;
     else process.env.INPUT_SUPERVISED_RETRY_DPS_ID = previousRetryId;
