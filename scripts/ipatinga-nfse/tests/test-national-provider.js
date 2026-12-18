@@ -1007,6 +1007,40 @@ async function run() {
   });
   assert.strictEqual(inFlight.status, 'RECONCILIATION_REQUIRED');
   assert.strictEqual(inFlight.newProviderWrites, 0);
+  // Uma retomada explicitamente autorizada reutiliza a mesma DPS após HEAD 404.
+  const retryId = 'fixture-homologation-explicit-retry';
+  const retryRow = Array(CANONICAL_NATIONAL_LEDGER_HEADERS.length).fill('');
+  const retryPut = (key, value) => { retryRow[CANONICAL_NATIONAL_LEDGER_HEADERS.indexOf(key)] = value; };
+  retryPut('environment', 'homologation'); retryPut('request_id', retryId); retryPut('item_index', '1');
+  retryPut('dps_id', officialDpsId); retryPut('dps_numero', '1'); retryPut('dps_serie', '1');
+  retryPut('status', 'UNKNOWN_AFTER_TIMEOUT'); retryPut('attempt_count', '2');
+  retryPut('last_attempt_at', '2026-10-21T10:05:00Z');
+  let writes = 0;
+  const retryDeps = { competencia: '08/2026', createSheetIfNotExists: async () => true,
+    readSheetValues: async () => [CANONICAL_NATIONAL_LEDGER_HEADERS, retryRow],
+    updateSheetValues: async (_id, _range, values) => { retryRow.splice(0, retryRow.length, ...values[0]); },
+    provider: { headDps: async () => ({ exists: false, statusCode: 404 }),
+      submit: async ({ dpsId }) => { writes++; assert.strictEqual(dpsId, officialDpsId); return { status: 'ISSUED', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }; } } };
+  const previousRetryId = process.env.INPUT_SUPERVISED_RETRY_DPS_ID;
+  try {
+    process.env.INPUT_SUPERVISED_RETRY_DPS_ID = officialDpsId;
+    retryPut('attempt_count', '5');
+    const capped = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData, dependencies: retryDeps });
+    assert.strictEqual(capped.status, 'RECONCILIATION_REQUIRED');
+    assert.strictEqual(writes, 0);
+    retryPut('attempt_count', '2');
+    process.env.INPUT_SUPERVISED_RETRY_DPS_ID = 'DPS-outro';
+    const wrongId = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData, dependencies: retryDeps });
+    assert.strictEqual(wrongId.status, 'RECONCILIATION_REQUIRED');
+    assert.strictEqual(writes, 0);
+    process.env.INPUT_SUPERVISED_RETRY_DPS_ID = officialDpsId;
+    const retryResult = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData, dependencies: retryDeps });
+    assert.strictEqual(retryResult.status, 'ISSUED');
+    assert.strictEqual(writes, 1);
+  } finally {
+    if (previousRetryId === undefined) delete process.env.INPUT_SUPERVISED_RETRY_DPS_ID;
+    else process.env.INPUT_SUPERVISED_RETRY_DPS_ID = previousRetryId;
+  }
   console.log('   ✓ TIMEOUT RECOVERY PASS: Reconciliado para ISSUED sem RPS e sem novo POST');
 
   console.log('✓ test-national-provider.js PASSED (GATE 1, GATE 2 & GATE 3 VERIFIED: Canonical Ledger 27 cols, DPS Concurrency, PGDAS-D Rates Fail-Closed, Exactly-Once Replay & Timeout Recovery)');
