@@ -53,6 +53,10 @@ async function main() {
       const r = await executeHttpRequest({ method:'GET', url:`${DEFAULT_SEFIN_RESTRICTED_URL}/nfse/${key}/eventos/${type}`, certData, timeout:15000 });
       const c = String(r.body || '').match(/E\d{4}/)?.[0] || 'NONE';
       console.log(`SEFIN_EVENT_TYPE_${type}_STATUS=${Number(r.statusCode)} CODE=${c}`);
+      const exact = await executeHttpRequest({ method:'GET', url:`${DEFAULT_SEFIN_RESTRICTED_URL}/nfse/${key}/eventos/${type}/1`, certData, timeout:15000 });
+      const exactCode = String(exact.body || '').match(/E\d{4}/)?.[0] || 'NONE';
+      console.log(`SEFIN_EVENT_TYPE_${type}_SEQ_1_STATUS=${Number(exact.statusCode)} CODE=${exactCode}`);
+      try { const body = JSON.parse(String(exact.body || '')); console.log(`SEFIN_EVENT_TYPE_${type}_SEQ_1_SHAPE=${Array.isArray(body) ? 'ARRAY_LENGTH_' + body.length : body && typeof body === 'object' ? 'OBJECT_KEYS_' + Object.keys(body).sort().join('_') : 'OTHER'}`); } catch (_) { console.log(`SEFIN_EVENT_TYPE_${type}_SEQ_1_SHAPE=NON_JSON`); }
     }
   } finally { cleanupCertificate(); }
 }
