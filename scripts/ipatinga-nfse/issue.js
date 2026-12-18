@@ -630,11 +630,16 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
           message: `Reconciliação DPS retornou ${reconcile.status}. Provedor SEFIN Nacional continua instável ou com status inconclusivo.`
         };
       }
-      return {
+      const explicitRetry = !dryRun && nationalEntry.status === NATIONAL_DPS_STATUS.UNKNOWN_AFTER_TIMEOUT &&
+        process.env.INPUT_SUPERVISED_RETRY_DPS_ID === nationalEntry.dps_id &&
+        Number(nationalEntry.attempt_count) > 0 && Number(nationalEntry.attempt_count) < MAX_ATTEMPTS &&
+        Number.isFinite(Date.parse(nationalEntry.last_attempt_at)) &&
+        Date.now() - Date.parse(nationalEntry.last_attempt_at) >= 30 * 60 * 1000;
+      if (!explicitRetry) return {
         status: 'RECONCILIATION_REQUIRED', environment, requestId, itemIndex,
         provider: 'NATIONAL_ISSUER', dpsId: nationalEntry.dps_id,
         newRps: 0, newDps: 0, newNfse: 0, newProviderWrites: 0,
-        message: 'Envio anterior ambíguo: consulta não localizou DPS; reenvio automático permanece bloqueado.'
+        message: 'Envio anterior ambíguo: retomada exige autorização específica e reconciliação.'
       };
     }
   }
