@@ -35,6 +35,7 @@ const {
   loadNationalLedger,
   findNationalLedgerEntry,
   markNationalIssued,
+  markNationalRejected,
   markNationalTimeout
 } = require('../national-ledger');
 const {
@@ -888,6 +889,12 @@ async function run() {
   assert.match(reset.error.message, /^NATIONAL_SUBMISSION_OUTCOME_UNKNOWN$/);
   assert.strictEqual(reset.status, 'UNKNOWN_AFTER_TIMEOUT');
   assert.strictEqual(reset.calls, 1);
+  let savedCodes = '';
+  await markNationalRejected({ rowIndex: 2, provider_error_codes: 'E0314', environment: 'homologation', request_id: 'test', item_index: 1 },
+    { errorCodes: 'E0120,E0314', message: 'rejeitado' }, { spreadsheetId: 'test',
+      readSheetValues: async () => [CANONICAL_NATIONAL_LEDGER_HEADERS],
+      updateSheetValues: async (_id, _range, rows) => { savedCodes = rows[0][CANONICAL_NATIONAL_LEDGER_HEADERS.indexOf('provider_error_codes')]; } });
+  assert.strictEqual(savedCodes, 'E0314,E0120');
   const incomplete = await exerciseSubmission(async () => ({ status: 'ISSUED', chaveAcesso: 'A'.repeat(50) }));
   assert.strictEqual(incomplete.result.status, 'UNKNOWN_AFTER_TIMEOUT');
   assert.strictEqual(incomplete.status, 'UNKNOWN_AFTER_TIMEOUT');
@@ -1053,11 +1060,11 @@ async function run() {
     assert.strictEqual(writes, 2);
     retryPut('status', 'REJECTED_CORRECTABLE');
     retryPut('attempt_count', '4');
-    retryPut('provider_error_codes', 'E0314');
+    retryPut('provider_error_codes', 'E0314,E0120');
     let observedXml = false;
     const municipalRetry = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData,
       dependencies: { ...retryDeps, waitForNationalClock: async () => {}, provider: { ...retryDeps.provider,
-        submit: async ({ dpsXml, dpsId }) => { assert.strictEqual(dpsId, officialDpsId); assert.ok(!dpsXml.includes('<cTribMun>')); observedXml = true; return { status: 'ISSUED', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }; } } } });
+        submit: async ({ dpsXml, dpsId }) => { assert.strictEqual(dpsId, officialDpsId); assert.ok(!dpsXml.includes('<cTribMun>')); assert.ok(!dpsXml.includes('<IM>')); observedXml = true; return { status: 'ISSUED', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }; } } } });
     assert.strictEqual(municipalRetry.status, 'ISSUED');
     assert.strictEqual(observedXml, true);
   } finally {

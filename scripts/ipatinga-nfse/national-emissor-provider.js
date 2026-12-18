@@ -125,7 +125,7 @@ function buildNationalDpsXml({
   if (prestMun.length !== 7) {
     throw new Error(`NATIONAL_DPS_DATA_INCOMPLETE: prestador.codigoMunicipio deve ter 7 dígitos (${prestMun}).`);
   }
-  const prestIm = String(prestador.inscricaoMunicipal || CONFIG.PRESTADOR.INSCRICAO_MUNICIPAL || '').trim();
+  const prestIm = String(prestador.inscricaoMunicipal === '' ? '' : (prestador.inscricaoMunicipal || CONFIG.PRESTADOR.INSCRICAO_MUNICIPAL || '')).trim();
   const prestNome = String(prestador.razaoSocial || CONFIG.PRESTADOR.RAZAO_SOCIAL || '').trim();
 
   if (!tomador || !tomador.cnpj) {
@@ -350,7 +350,7 @@ function buildNationalDpsPayloadFromCandidate({
     competenciaData: candidate.competenciaData,
     prestador: {
       cnpj: CONFIG.PRESTADOR.CNPJ_DIGITS,
-      inscricaoMunicipal: CONFIG.PRESTADOR.INSCRICAO_MUNICIPAL,
+      inscricaoMunicipal: candidate.omitNationalProviderIm ? '' : CONFIG.PRESTADOR.INSCRICAO_MUNICIPAL,
       codigoMunicipio: CONFIG.PRESTADOR.CODIGO_MUNICIPIO_IPATINGA,
       razaoSocial: CONFIG.PRESTADOR.RAZAO_SOCIAL
     },
