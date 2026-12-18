@@ -1051,6 +1051,15 @@ async function run() {
       dependencies: { ...retryDeps, provider: { ...retryDeps.provider, headDps: async () => ({ exists: false, statusCode: 503 }) } } });
     assert.strictEqual(cannotReconcile.status, 'RECONCILIATION_REQUIRED');
     assert.strictEqual(writes, 2);
+    retryPut('status', 'REJECTED_CORRECTABLE');
+    retryPut('attempt_count', '4');
+    retryPut('provider_error_codes', 'E0314');
+    let observedXml = false;
+    const municipalRetry = await issueNationalDemandItem({ environment: 'homologation', requestId: retryId, itemIndex: 1, certData,
+      dependencies: { ...retryDeps, waitForNationalClock: async () => {}, provider: { ...retryDeps.provider,
+        submit: async ({ dpsXml, dpsId }) => { assert.strictEqual(dpsId, officialDpsId); assert.ok(!dpsXml.includes('<cTribMun>')); observedXml = true; return { status: 'ISSUED', chaveAcesso: 'A'.repeat(50), nfseNumero: '123' }; } } } });
+    assert.strictEqual(municipalRetry.status, 'ISSUED');
+    assert.strictEqual(observedXml, true);
   } finally {
     if (previousRetryId === undefined) delete process.env.INPUT_SUPERVISED_RETRY_DPS_ID;
     else process.env.INPUT_SUPERVISED_RETRY_DPS_ID = previousRetryId;

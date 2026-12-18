@@ -693,6 +693,15 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
     throw new Error(`CANDIDATE_INDEX_OUT_OF_BOUNDS: index ${itemIndex}`);
   }
 
+  // O código municipal legado não é necessariamente o desdobramento nacional.
+  // E0314 confirma que o valor enviado não é administrado na competência;
+  // somente nessa DPS já rejeitada omitimos o campo opcional nacional.
+  if (nationalEntry?.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE &&
+      String(nationalEntry.provider_error_codes || '').split(',').includes('E0314')) {
+    candidate.codigoTribMunicipal = '';
+    console.log('[NATIONAL] E0314: omitindo desdobramento municipal opcional rejeitado pela SEFIN.');
+  }
+
   // O teste restrito usa 1.02. Produção continua na versão previamente configurada.
   const schemaVersion = dependencies.schemaVersion || '1.01';
   if (schemaVersion === '1.02' && String(candidate.indDest ?? dependencies.indDest ?? '') !== '0') {
@@ -806,8 +815,7 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
 
   // E0008 pode ocorrer por pequena diferença entre relógios. A DPS mantém a
   // hora verdadeira de geração e aguarda antes da transmissão, sem antedatá-la.
-  if (nationalEntry.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE &&
-      String(nationalEntry.provider_error_codes || '').split(',').includes('E0008')) {
+  if (nationalEntry.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE) {
     const delay = dependencies.waitForNationalClock || (ms => new Promise(resolve => setTimeout(resolve, ms)));
     await delay(90000);
   }
