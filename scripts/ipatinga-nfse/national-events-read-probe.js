@@ -42,6 +42,13 @@ async function main() {
       console.log(`ADN_PROCESSING_STATUS=${/^[A-Za-z0-9_-]{1,40}$/.test(status) ? status : 'OTHER'}`);
       console.log(`ADN_ENVIRONMENT=${[1,2,'1','2'].includes(p?.TipoAmbiente) ? p.TipoAmbiente : 'OTHER'}`);
     } catch (_) { console.log('ADN_EVENTS_SHAPE=NON_JSON'); }
+    const allEvents = await executeHttpRequest({ method:'GET', url:`${DEFAULT_SEFIN_RESTRICTED_URL}/nfse/${key}/eventos`, certData, timeout:15000 });
+    const allCode = String(allEvents.body || '').match(/E\d{4}/)?.[0] || 'NONE';
+    console.log(`SEFIN_ALL_EVENTS_STATUS=${Number(allEvents.statusCode)} CODE=${allCode}`);
+    try {
+      const payload = JSON.parse(String(allEvents.body || ''));
+      console.log(`SEFIN_ALL_EVENTS_SHAPE=${Array.isArray(payload) ? 'ARRAY_LENGTH_' + payload.length : payload && typeof payload === 'object' ? 'OBJECT_KEYS_' + Object.keys(payload).sort().join('_') : 'OTHER'}`);
+    } catch (_) { console.log('SEFIN_ALL_EVENTS_SHAPE=NON_JSON'); }
     for (const type of ['101101','105102']) {
       const r = await executeHttpRequest({ method:'GET', url:`${DEFAULT_SEFIN_RESTRICTED_URL}/nfse/${key}/eventos/${type}`, certData, timeout:15000 });
       const c = String(r.body || '').match(/E\d{4}/)?.[0] || 'NONE';
