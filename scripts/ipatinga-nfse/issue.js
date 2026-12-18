@@ -588,6 +588,19 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
       };
     }
 
+    if (nationalEntry.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE) {
+      if (Number(nationalEntry.attempt_count) >= MAX_ATTEMPTS) {
+        return { status: 'RECONCILIATION_REQUIRED', environment, requestId, itemIndex,
+          dpsId: nationalEntry.dps_id, message: 'Limite de tentativas atingido.', newProviderWrites: 0 };
+      }
+      const rejectedCheck = await reconcileNationalDps({ environment, requestId, itemIndex, certData }, dependencies);
+      if (rejectedCheck.status === 'ISSUED') return { ...rejectedCheck, newProviderWrites: 0 };
+      if (rejectedCheck.status !== 'DPS_NOT_FOUND_CONFIRMED') return {
+        status: 'RECONCILIATION_REQUIRED', environment, requestId, itemIndex,
+        dpsId: nationalEntry.dps_id, message: 'Consulta da DPS rejeitada inconclusiva.', newProviderWrites: 0
+      };
+    }
+
     if (nationalEntry.status === NATIONAL_DPS_STATUS.SUBMITTING ||
         nationalEntry.status === NATIONAL_DPS_STATUS.UNKNOWN_AFTER_TIMEOUT ||
         nationalEntry.status === NATIONAL_DPS_STATUS.PROVIDER_INFRA_UNAVAILABLE) {
@@ -789,6 +802,14 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
       fiscalWrites: 0,
       sheetWritebacks
     };
+  }
+
+  // E0008 pode ocorrer por pequena diferença entre relógios. A DPS mantém a
+  // hora verdadeira de geração e aguarda antes da transmissão, sem antedatá-la.
+  if (nationalEntry.status === NATIONAL_DPS_STATUS.REJECTED_CORRECTABLE &&
+      String(nationalEntry.provider_error_codes || '').split(',').includes('E0008')) {
+    const delay = dependencies.waitForNationalClock || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+    await delay(90000);
   }
 
   // 6. Submissão Real via National Provider
