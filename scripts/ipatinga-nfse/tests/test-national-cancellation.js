@@ -30,7 +30,10 @@ async function run() {
   assert.ok(validation.valid, JSON.stringify(validation.errors));
   if (process.env.GITHUB_ACTIONS === 'true') {
     process.env.NODE_ENV = 'test';
-    try { await validateCancellationXml(result.xml, certData); } finally { delete process.env.NODE_ENV; }
+    try {
+      await validateCancellationXml(result.xml, certData);
+      await assert.rejects(() => validateCancellationXml(result.xml.replace('Valor informado incorretamente', 'Valor informado erroneamente  '), certData), /CANCEL_XMLSEC_VERIFY_FAILED/);
+    } finally { delete process.env.NODE_ENV; }
   }
   let record = null; let posts = 0;
   const store = { read: async () => record, record: async (_, status) => { record = { status }; } };
