@@ -1,0 +1,43 @@
+name: Consulta de eventos NFS-e Nacional (somente leitura)
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: ID da demanda existente
+        required: true
+        type: string
+      item_index:
+        description: Índice do item
+        required: true
+        default: '1'
+        type: string
+      environment:
+        description: Ambiente da nota
+        required: true
+        default: production
+        type: choice
+        options: [production, homologation]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+      - working-directory: scripts/ipatinga-nfse
+        run: npm ci
+      - working-directory: scripts/ipatinga-nfse
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
+          DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '16Dw9pUbpv_ViCP6a2MAgUbW1h37t3859' }}
+          NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
+          NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
+          INPUT_REQUEST_ID: ${{ inputs.request_id }}
+          INPUT_ITEM_INDEX: ${{ inputs.item_index }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+        run: node national-status-readonly.js
