@@ -5,7 +5,7 @@ const path = require('path');
 const forge = require('node-forge');
 const { validateXML } = require('xmllint-wasm');
 const zlib = require('zlib');
-const { buildCancellationRequest, submitOnce } = require('../national-cancellation');
+const { buildCancellationRequest, parseCancellationEvent, submitOnce } = require('../national-cancellation');
 const { validateCancellationXml } = require('../national-cancellation-live');
 
 async function run() {
@@ -39,6 +39,10 @@ async function run() {
   const store = { read: async () => record, record: async (_, status) => { record = { status }; } };
   const eventXml = `<evento><infEvento Id="EVT${params.accessKey}101101001"><nSeqEvento>001</nSeqEvento><pedRegEvento><infPedReg><chNFSe>${params.accessKey}</chNFSe><e101101/></infPedReg></pedRegEvento></infEvento></evento>`;
   const body = JSON.stringify({ eventoXmlGZipB64: zlib.gzipSync(Buffer.from(eventXml)).toString('base64') });
+  const eventItem = { chaveAcesso: params.accessKey, tipoEvento: 101101, numeroPedidoRegistroEvento: 1, arquivoXml: zlib.gzipSync(Buffer.from(eventXml)).toString('base64') };
+  assert.strictEqual(parseCancellationEvent({ eventos: [eventItem] }, params.accessKey).status, 'CANCELLED');
+  assert.throws(() => parseCancellationEvent({ eventos: [{ ...eventItem, chaveAcesso: '2'.repeat(50) }] }, params.accessKey), /CANCEL_EVENT_LIST_IDENTITY_MISMATCH/);
+  assert.throws(() => parseCancellationEvent({ eventos: [eventItem, eventItem] }, params.accessKey), /CANCEL_EVENT_LIST_IDENTITY_MISMATCH/);
   const transport = async ({ method }) => { if (method === 'GET') return { statusCode: 404 }; posts++; return { statusCode: 200, body }; };
   const options = { accessKey: params.accessKey, signedXml: result.xml, certData, transport, store, validateXml: async () => {}, baseUrl: 'https://sefin.producaorestrita.nfse.gov.br/SefinNacional' };
   assert.strictEqual((await submitOnce(options)).status, 'CANCELLED');
