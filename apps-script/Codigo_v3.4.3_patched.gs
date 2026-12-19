@@ -5254,7 +5254,7 @@ function classificarAcaoMensagemNf_(message) {
 
   // Uma instrução de não emitir prevalece mesmo quando o texto também contém
   // expressões de emissão. A revisão humana deve resolver mensagens ambíguas.
-  if (/\b(?:nao\s+(?:deve\s+|podem?\s+|favor\s+)?(?:emitir|gerar)|suspensao\s+(?:da\s+|de\s+)?emissao|suspender\s+(?:a\s+)?emissao|aguard(?:e|ar)\s+(?:para\s+)?emitir)\b/.test(combined)) return 'SUSPENDER';
+  if (/\b(?:nao\s+(?:deve\s+|podem?\s+|favor\s+)?(?:emitir|gerar)|suspensao\s+(?:da\s+|de\s+)?emissao|suspender\s+(?:a\s+)?emissao|emissao\s+(?:seja\s+|foi\s+|esta\s+)?suspens[ao]|aguard(?:e|ar)\s+(?:para\s+)?emitir)\b/.test(combined)) return 'SUSPENDER';
   if (/\b(cancelar|cancelamento|cancela)\b/.test(combined)) return 'CANCELAR';
   if (/\b(corrigir|correcao|retificar|carta de correcao)\b/.test(combined)) return 'CORRIGIR';
   if (/\b(reenviar|reiterar|reitero|segunda via|reemissao)\b/.test(combined)) return 'REENVIAR';
@@ -5478,6 +5478,25 @@ function processarSolicitacaoNfOperacional_(candidate) {
     return { ok: false, reason: senderCheck.reason };
   }
 
+  // Uma suspensão autenticada posterior prevalece sobre um pedido mais antigo.
+  // Se a busca estiver incompleta, o despacho também fica em revisão.
+  if (!senderCheck.dryRun) {
+    const hold = verificarSuspensaoFiscalPosterior_(message);
+    if (hold !== 'CLEAR') {
+      const reg = registrarDemandaNaPlanilha_({ messageId: messageId, origem: message.getFrom() || '',
+        status: 'REVISAO_MANUAL', linkGmail: 'https://mail.google.com/mail/u/0/#inbox/' + messageId,
+        observacoes: hold, estadoPipeline: 'REVISAO_MANUAL', ambiente: 'production' });
+      if (reg.alreadyExists && !['ISSUED','CONCLUÍDA','COMPLETED_SENT'].includes(reg.currentStatus)) {
+        const sheet = abrirPlanilhaNfse_().getSheetByName('Demandas');
+        sheet.getRange(reg.rowIndex, 9).setValue('REVISAO_MANUAL');
+        sheet.getRange(reg.rowIndex, 13).setValue('REVISAO_MANUAL');
+        sheet.getRange(reg.rowIndex, 14).setValue(new Date().toISOString());
+        sheet.getRange(reg.rowIndex, 15).setValue(hold);
+      }
+      return { ok: false, reason: hold, dispatched: false };
+    }
+  }
+
   // 3. Extração dos Itens da Demanda conforme Tomador
   let parsed;
   if (senderCheck.tomador === 'CISURG') {
@@ -5688,6 +5707,33 @@ function resolverItensNacionais_(ledgerData, eventData, requestId, totalRequired
   }
   if (new Set(numbers).size !== numbers.length) return { status: 'CONFLICT' };
   return { status: 'ISSUED', numbers: numbers };
+}
+
+function verificarSuspensaoFiscalPosterior_(message) {
+  try {
+    const sentAt = message.getDate();
+    if (!(sentAt instanceof Date) || isNaN(sentAt.getTime())) return 'SUSPENSION_CHECK_UNAVAILABLE';
+    const from = extrairPrimeiroEmail_(String(message.getFrom() || ''));
+    const domain = obterDominioEmail_(from);
+    if (!from || !domain) return 'SUSPENSION_CHECK_UNAVAILABLE';
+    const institutional = ['hic.org.br', 'cisurgmp.mg.gov.br'].includes(domain);
+    const searchFrom = institutional ? domain : from;
+    const threads = GmailApp.search('from:' + searchFrom + ' after:' + Math.floor(sentAt.getTime() / 1000), 0, 100);
+    if (!Array.isArray(threads) || threads.length >= 100) return 'SUSPENSION_CHECK_INCOMPLETE';
+    for (const thread of threads) {
+      for (const later of thread.getMessages()) {
+        const date = later.getDate();
+        if (!(date instanceof Date) || isNaN(date.getTime())) return 'SUSPENSION_CHECK_INCOMPLETE';
+        if (date.getTime() <= sentAt.getTime()) continue;
+        const laterFrom = extrairPrimeiroEmail_(String(later.getFrom() || ''));
+        if ((institutional && obterDominioEmail_(laterFrom) !== domain) || (!institutional && laterFrom !== from)) continue;
+        if (classificarAcaoMensagemNf_(later) !== 'SUSPENDER') continue;
+        const sender = validarRemetenteFiscal_(later);
+        if (sender.valid && !sender.isE2eTest) return 'SUSPENSION_RECEIVED_AFTER_REQUEST';
+      }
+    }
+    return 'CLEAR';
+  } catch (_) { return 'SUSPENSION_CHECK_UNAVAILABLE'; }
 }
 
 function continuarDemandasNfPendentes_() {

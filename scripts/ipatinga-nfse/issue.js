@@ -526,6 +526,15 @@ async function reconcileNationalDps({ environment = 'homologation', requestId = 
 /**
  * Emissão de Nota Fiscal no Emissor Nacional (DPS) com isolamento total do RPS legado (NEW_RPS=0)
  */
+function assertDemandStillDispatchable(rows, requestId) {
+  const matches = demandRows(rows).filter(d => d.requestId === requestId);
+  if (matches.length !== 1) throw new Error('DEMAND_SUBMISSION_IDENTITY_AMBIGUOUS');
+  const demand = matches[0];
+  if (!['PENDENTE', 'DISPATCHED', 'PARTIAL_DISPATCH'].includes(String(demand.status || '').trim().toUpperCase()) || demand.nfseResultantes) {
+    throw new Error('DEMAND_SUBMISSION_BLOCKED_BY_STATUS');
+  }
+}
+
 async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, certData, dryRun = false, dependencies = {}, route }) {
   if (environment === 'production' && !dryRun && process.env.NATIONAL_PRODUCTION_WRITE_ENABLED !== 'true') {
     throw new Error('NATIONAL_PRODUCTION_WRITE_DISABLED: Emissão em produção nacional requer autorização explícita via NATIONAL_PRODUCTION_WRITE_ENABLED=true.');
@@ -829,6 +838,9 @@ async function issueNationalDemandItem({ environment, requestId, itemIndex = 1, 
   }
 
   // 6. Submissão Real via National Provider
+  if (environment === 'production' && !requestId.startsWith('fixture-controlada') && !requestId.startsWith('fixture-homologation') && !requestId.startsWith('fixture-restricted')) {
+    assertDemandStillDispatchable(await read(spreadsheetId, `${CONFIG.SHEETS.TABS.DEMANDAS}!A:Z`), requestId);
+  }
   nationalEntry = await markNationalSubmitting(nationalEntry, dependencies);
 
   let submitResult;
@@ -1616,6 +1628,7 @@ async function runAutoRecoveryBatch({ certData, dryRun = false } = {}, dependenc
 }
 
 module.exports = {
+  assertDemandStillDispatchable,
   escapeXml,
   isProviderInfraError,
   findRecordedOfficialDocument,
