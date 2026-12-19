@@ -34,7 +34,13 @@ function buildCancellationRequest({ accessKey, authorCnpj, environment, reason, 
 function parseCancellationEvent(body, accessKey) {
   let data;
   try { data = typeof body === 'string' ? JSON.parse(body) : body; } catch (_) { throw new Error('CANCEL_EVENT_RESPONSE_INVALID'); }
-  if (!data || typeof data.eventoXmlGZipB64 !== 'string') {
+  let encoded = data?.eventoXmlGZipB64;
+  if (typeof encoded !== 'string' && Array.isArray(data?.eventos)) {
+    const matches = data.eventos.filter(e => String(e?.chaveAcesso) === accessKey && Number(e?.tipoEvento) === 101101 && Number(e?.numeroPedidoRegistroEvento) === 1);
+    if (matches.length !== 1 || typeof matches[0].arquivoXml !== 'string') throw new Error('CANCEL_EVENT_LIST_IDENTITY_MISMATCH');
+    encoded = matches[0].arquivoXml;
+  }
+  if (typeof encoded !== 'string') {
     const shape = Object.entries(data || {}).map(([key, value]) => `${key}:${Array.isArray(value) ? 'array' : typeof value}`).join(',');
     const list = Array.isArray(data?.eventos) ? data.eventos : [];
     const first = list[0];
@@ -43,7 +49,14 @@ function parseCancellationEvent(body, accessKey) {
     throw new Error('CANCEL_EVENT_XML_MISSING');
   }
   let xml;
-  try { xml = zlib.gunzipSync(Buffer.from(data.eventoXmlGZipB64, 'base64'), { maxOutputLength: 1000000 }).toString('utf8'); }
+  try {
+    if (encoded.trim().startsWith('<')) xml = encoded;
+    else {
+      const bytes = Buffer.from(encoded, 'base64');
+      xml = (bytes[0] === 0x1f && bytes[1] === 0x8b ? zlib.gunzipSync(bytes, { maxOutputLength: 1000000 }) : bytes).toString('utf8');
+    }
+    if (Buffer.byteLength(xml, 'utf8') > 1000000) throw new Error('size');
+  }
   catch (_) { throw new Error('CANCEL_EVENT_XML_INVALID'); }
   if (XMLValidator.validate(xml) !== true) throw new Error('CANCEL_EVENT_XML_INVALID');
   const parsed = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, removeNSPrefix: true }).parse(xml);
