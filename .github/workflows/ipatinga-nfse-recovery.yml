@@ -121,7 +121,7 @@ jobs:
           DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '16Dw9pUbpv_ViCP6a2MAgUbW1h37t3859' }}
           NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
           NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
-          NFE_PAYMENT_INSTRUCTIONS: ${{ vars.NFE_PAYMENT_INSTRUCTIONS }}
+          NFE_PAYMENT_INSTRUCTIONS: ${{ secrets.NFE_PAYMENT_INSTRUCTIONS || vars.NFE_PAYMENT_INSTRUCTIONS }}
           NFE_ISSUE_KILL_SWITCH: ${{ vars.NFE_ISSUE_KILL_SWITCH || 'false' }}
           INPUT_OPERATION: 'auto_recovery'
           INPUT_ENVIRONMENT: 'production'

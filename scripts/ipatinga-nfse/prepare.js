@@ -364,6 +364,9 @@ function buildControlledCandidate({ requestId, environment = 'production', compe
   const [compMes, compAno] = competencia.split('/');
   const competenciaData = `${compAno}-${compMes}-01`;
   const paymentBlock = getPaymentInstructions();
+  if (environment === 'production' && !paymentBlock) {
+    throw new Error('PAYMENT_INSTRUCTIONS_MISSING: Dados de pagamento são obrigatórios para emissão em produção.');
+  }
 
   let rateInfo = null;
   try {
@@ -466,7 +469,7 @@ function matchTomador(tomadorRef, tomadores) {
   }) || null;
 }
 
-function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], now = new Date() }) {
+function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], now = new Date(), paymentInstructions = getPaymentInstructions() }) {
   const demanda = demandas.find(d => d.requestId === requestId);
   if (!demanda) {
     return {
@@ -508,6 +511,8 @@ function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], n
 
   const blockingReasons = [];
   const warnings = [];
+  const paymentBlock = String(paymentInstructions || '').trim();
+  if (!paymentBlock) blockingReasons.push('PAYMENT_INSTRUCTIONS_MISSING');
 
   const notasSolicitadas = demanda.notasSolicitadas;
   const valores = demanda.valores;
@@ -566,7 +571,6 @@ function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], n
       descricaoFinal = descricaoObrig;
       descriptionFromDemand = true;
     } else if (pattern.template) {
-      const paymentBlock = getPaymentInstructions();
       descricaoFinal = pattern.template
         .replace(/{MM\/AAAA}/g, competencia)
         .replace(/{VALOR}/g, valorStr)
@@ -576,6 +580,13 @@ function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], n
     } else {
       blockingReasons.push(`DESCRIPTION_UNRESOLVABLE: item ${idx + 1}`);
     }
+
+    // A descrição do espelho permanece integral. O bloco é obrigatório também
+    // quando ela substitui o template e não deve ser acrescentado duas vezes.
+    if (descricaoFinal && paymentBlock && !descricaoFinal.includes(paymentBlock)) {
+      descricaoFinal = `${descricaoFinal.trim()}\n\n${paymentBlock}`;
+    }
+    if (descricaoFinal.length > 2000) blockingReasons.push(`DESCRIPTION_EXCEEDS_NATIONAL_LIMIT: item ${idx + 1}`);
 
     // Regra CISURG: Exige espelho mensal exato
     if (normalizeLabel(pattern.patternId).includes('cisurg') && !descriptionFromDemand) {

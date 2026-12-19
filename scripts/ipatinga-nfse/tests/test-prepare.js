@@ -36,9 +36,10 @@ const patternsRaw = [
 const demandas = demandRows(demandasRaw);
 const tomadores = tomadorRows(tomadoresRaw);
 const patterns = patternRows(patternsRaw);
+const paymentInstructions = 'Banco Exemplo; Agencia 0001; Conta 00000000-0; PIX exemplo';
 
 // 1. Demanda HIC válida
-const hic = prepareDemand({ requestId: 'req-hic', demandas, tomadores, patterns });
+const hic = prepareDemand({ requestId: 'req-hic', demandas, tomadores, patterns, paymentInstructions });
 assert.strictEqual(hic.candidates.length, 2);
 assert.notStrictEqual(hic.candidates[0].patternId, hic.candidates[1].patternId);
 assert.strictEqual(hic.candidates[0].valor, 1000);
@@ -48,6 +49,7 @@ assert.strictEqual(hic.candidates[0].rpsStatus, 'PENDING_ALLOCATION');
 assert.strictEqual(XMLValidator.validate(hic.candidates[0].xmlCandidate), true);
 assert.strictEqual(hic.validationStatus, 'READY_TO_ISSUE');
 assert.strictEqual(hic.blockingReasons.length, 0);
+assert.ok(hic.candidates.every(c => c.descricao.includes(paymentInstructions)));
 
 // 2. Demanda sem pattern -> REVISAO_MANUAL (SEM defaults silenciosos)
 const semPattern = prepareDemand({ requestId: 'req-sem-pattern', demandas, tomadores, patterns });
@@ -63,11 +65,27 @@ assert.strictEqual(fixture.candidates[0].codigoMunicipioIncidenciaIss, '3131307'
 assert.strictEqual(XMLValidator.validate(fixture.candidates[0].xmlCandidate), true);
 
 // 4. Demanda CISURG com espelho mensal
-const cisurg = prepareDemand({ requestId: 'req-cisurg', demandas, tomadores, patterns });
+const cisurg = prepareDemand({ requestId: 'req-cisurg', demandas, tomadores, patterns, paymentInstructions });
 assert.strictEqual(cisurg.validationStatus, 'READY_TO_ISSUE');
 assert.strictEqual(cisurg.candidates[0].enderecoTomador.codigoMunicipio, '3131703');
 assert.strictEqual(cisurg.candidates[0].codigoMunicipioPrestacao, '3131703');
 assert.strictEqual(cisurg.candidates[0].codigoMunicipioIncidenciaIss, '3131307');
+assert.strictEqual(cisurg.candidates[0].descricao, `DESCRIÇÃO EXATA DO ESPELHO MENSAL\n\n${paymentInstructions}`);
+const missingPayment = prepareDemand({ requestId: 'req-cisurg', demandas, tomadores, patterns, paymentInstructions: '' });
+assert.strictEqual(missingPayment.validationStatus, 'REVISAO_MANUAL');
+assert.ok(missingPayment.blockingReasons.includes('PAYMENT_INSTRUCTIONS_MISSING'));
+const withBank = demandas.map(d => d.requestId === 'req-cisurg' ? { ...d, descricaoObrigatoria: [`DESCRIÇÃO EXATA DO ESPELHO MENSAL\n\n${paymentInstructions}`] } : d);
+const noDuplicate = prepareDemand({ requestId: 'req-cisurg', demandas: withBank, tomadores, patterns, paymentInstructions });
+assert.strictEqual(noDuplicate.candidates[0].descricao.split(paymentInstructions).length - 1, 1);
+const { sanitize } = require('../config');
+const previousPayment = process.env.NFE_PAYMENT_INSTRUCTIONS;
+process.env.NFE_PAYMENT_INSTRUCTIONS = 'Banco fictício & Conta 0000\nPIX fictício';
+const sanitized = JSON.stringify(sanitize({ descricao: `Serviço\n${process.env.NFE_PAYMENT_INSTRUCTIONS}`, xml: 'Banco fictício &amp; Conta 0000\nPIX fictício' }));
+assert.ok(!sanitized.includes('Conta 0000'));
+if (previousPayment === undefined) delete process.env.NFE_PAYMENT_INSTRUCTIONS;
+else process.env.NFE_PAYMENT_INSTRUCTIONS = previousPayment;
+const tooLong = demandas.map(d => d.requestId === 'req-cisurg' ? { ...d, descricaoObrigatoria: ['x'.repeat(2000)] } : d);
+assert.ok(prepareDemand({ requestId: 'req-cisurg', demandas: tooLong, tomadores, patterns, paymentInstructions }).blockingReasons.some(x => x.startsWith('DESCRIPTION_EXCEEDS_NATIONAL_LIMIT')));
 
 // 5. Demanda já concluída
 const done = prepareDemand({ requestId: 'req-done', demandas, tomadores, patterns });
