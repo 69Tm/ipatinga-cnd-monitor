@@ -14,7 +14,7 @@ function planNationalWork(entries, docRows) {
   if (!Array.isArray(entries) || !Array.isArray(docRows) || !Array.isArray(docRows[0]) || DOC_HEADERS.some((h, i) => docRows[0][i] !== h)) throw Error('NATIONAL_DOCUMENT_SCHEMA_INVALID');
   const production = entries.filter(e => String(e.environment || '').toLowerCase() === 'production');
   const selected = production.filter(e => AMBIGUOUS.has(e.status) || (e.status === 'ISSUED' && e.provider === 'NATIONAL_ISSUER'));
-  const result = { reconcile: [], archive: [] };
+  const result = { reconcile: [], archive: [], verify: [] };
   for (const e of selected) {
     const index = String(e.item_index || '').trim();
     if (!e.request_id || !/^[1-9]\d*$/.test(index) || !Number.isSafeInteger(Number(index)) || !e.dps_id ||
@@ -26,7 +26,10 @@ function planNationalWork(entries, docRows) {
     if (matching.length) {
       const d = matching[0];
       if (String(d[2] || '') || String(d[3] || '') !== String(e.nfse_numero) || String(d[5] || '') !== 'SEFIN_NACIONAL') throw Error('NATIONAL_DOCUMENT_IDENTITY_MISMATCH');
-      if (['ARCHIVED_PENDING_STATUS','READY'].includes(String(d[8] || '')) && d[6] && !String(d[6]).startsWith('OFFICIAL_BYTES_VALIDATED_') && /^[a-f0-9]{64}$/i.test(String(d[7] || ''))) continue;
+      if (['ARCHIVED_PENDING_STATUS','READY','CANCELLED'].includes(String(d[8] || '')) && d[6] && !String(d[6]).startsWith('OFFICIAL_BYTES_VALIDATED_') && /^[a-f0-9]{64}$/i.test(String(d[7] || ''))) {
+        if (String(d[8]) === 'ARCHIVED_PENDING_STATUS') result.verify.push(e);
+        continue;
+      }
     }
     result.archive.push(e);
   }

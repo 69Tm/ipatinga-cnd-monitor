@@ -23,6 +23,7 @@ jobs:
           PENDING_CHECK_MODE: national
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
+          NATIONAL_STATUS_FINALIZATION_ENABLED: ${{ vars.NATIONAL_STATUS_FINALIZATION_ENABLED || 'false' }}
         run: node scripts/ipatinga-nfse/pending-check.js
   reconcile:
     needs: pending-check
@@ -38,6 +39,8 @@ jobs:
         working-directory: scripts/ipatinga-nfse
       - run: node --test tests/test-national-auto-recovery.cjs
         working-directory: scripts/ipatinga-nfse
+      - run: node --test tests/test-national-finalize-document.cjs
+        working-directory: scripts/ipatinga-nfse
       - name: Consultar e reconciliar sem reenviar DPS
         working-directory: scripts/ipatinga-nfse
         env:
@@ -48,4 +51,5 @@ jobs:
           NATIONAL_DOCUMENT_CALLBACK_URL: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_URL }}
           NATIONAL_DOCUMENT_CALLBACK_SECRET: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_SECRET }}
           NATIONAL_PRODUCTION_WRITE_ENABLED: 'false'
+          NATIONAL_STATUS_FINALIZATION_ENABLED: ${{ vars.NATIONAL_STATUS_FINALIZATION_ENABLED || 'false' }}
         run: node national-auto-recovery.js

@@ -6285,6 +6285,16 @@ function processarDocumentosERascunhos_() {
     // Não aplicar a nova política retroativamente a rascunhos já concluídos.
     if (pipelineState === 'DRAFT_CREATED') continue;
 
+    const nationalCancelledDoc = docsData.slice(1).some(d => String(d[0] || '').trim() === reqId &&
+      String(d[4] || '').trim() === 'NFSE_XML' && String(d[5] || '').trim() === 'SEFIN_NACIONAL' &&
+      String(d[8] || '').trim() === 'CANCELLED');
+    if (nationalCancelledDoc) {
+      sheetDemandas.getRange(rowNum, colPipeline + 1).setValue('BLOCKED_CANCELLED_NFSE');
+      sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
+      sheetDemandas.getRange(rowNum, colErro + 1).setValue('NFS-e nacional cancelada. Rascunho bloqueado.');
+      continue;
+    }
+
     const totalNational = Math.max(String(row[4] || '').split(';').filter(s => s.trim()).length, 1);
     const national = resolverItensNacionais_(nationalData, nationalEvents, reqId, totalNational);
     if (national.status !== 'NONE' && national.status !== 'ISSUED') {
@@ -6312,6 +6322,18 @@ function processarDocumentosERascunhos_() {
         const dFileId = String(dRow[6] || '').trim();
         const dSha256 = String(dRow[7] || '').trim();
         const dNfse = String(dRow[3] || '').trim();
+        const dSource = String(dRow[5] || '').trim();
+
+        if (dReqId === reqId && dTipo === 'NFSE_XML' && dStatus === 'READY' && dSource === 'SEFIN_NACIONAL') {
+          const match = String(dRow[10] || '').trim().match(/^SEFIN_EVENT_CHECK_V1:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/);
+          const verifiedAt = match ? Date.parse(match[1]) : NaN;
+          const age = Date.now() - verifiedAt;
+          if (!Number.isFinite(age) || age < 0 || age > 10 * 60 * 1000) {
+            sheetDocumentos.getRange(d + 1, 9).setValue('ARCHIVED_PENDING_STATUS');
+            sheetDocumentos.getRange(d + 1, 11).setValue('NATIONAL_STATUS_CHECK_STALE');
+            continue;
+          }
+        }
 
         if (dReqId === reqId && dTipo === 'NFSE_XML' && dStatus === 'READY' && dFileId && dSha256 && !dFileId.startsWith('OFFICIAL_BYTES_VALIDATED_')) {
           matchingDocs.push({
@@ -6319,6 +6341,7 @@ function processarDocumentosERascunhos_() {
             itemIndex: String(dRow[1] || '1').trim(),
             rpsNumero: String(dRow[2] || '').trim(),
             nfseNumero: dNfse,
+            source: dSource,
             driveFileId: dFileId,
             sha256: dSha256,
             status: dStatus
@@ -6412,6 +6435,30 @@ function processarDocumentosERascunhos_() {
     } catch (err) {
       sheetDemandas.getRange(rowNum, colErro + 1).setValue('CND_ATTACHMENT_ERROR: ' + limitarTexto_(err.message, 200));
       continue;
+    }
+
+    // Confirma novamente o estado e a idade da prova depois de carregar todos
+    // os anexos; uma alteração concorrente nunca autoriza o rascunho.
+    const nationalDocs = matchingDocs.filter(d => d.source === 'SEFIN_NACIONAL');
+    if (nationalDocs.length) {
+      const currentDocs = sheetDocumentos.getDataRange().getValues();
+      const fresh = nationalDocs.every(doc => {
+        const found = currentDocs.slice(1).filter(d => String(d[0] || '').trim() === doc.requestId &&
+          String(d[1] || '').trim() === doc.itemIndex && String(d[4] || '').trim() === 'NFSE_XML');
+        if (found.length !== 1) return false;
+        const d = found[0], match = String(d[10] || '').trim().match(/^SEFIN_EVENT_CHECK_V1:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/);
+        const age = match ? Date.now() - Date.parse(match[1]) : NaN;
+        return String(d[5] || '').trim() === 'SEFIN_NACIONAL' && String(d[8] || '').trim() === 'READY' &&
+          String(d[3] || '').trim() === doc.nfseNumero && String(d[6] || '').trim() === doc.driveFileId &&
+          String(d[7] || '').trim() === doc.sha256 && Number.isFinite(age) && age >= 0 && age <= 10 * 60 * 1000;
+      });
+      const latestEvents = sheetEvents ? sheetEvents.getDataRange().getValues() : [];
+      const latestNational = resolverItensNacionais_(nationalData, latestEvents, reqId, totalNational);
+      if (!fresh || latestNational.status !== 'ISSUED') {
+        sheetDemandas.getRange(rowNum, colPipeline + 1).setValue('DOCUMENT_PENDING');
+        sheetDemandas.getRange(rowNum, colErro + 1).setValue('NATIONAL_STATUS_RECHECK_REQUIRED');
+        continue;
+      }
     }
 
     // 6. Criação do Rascunho no Gmail (Idempotente)

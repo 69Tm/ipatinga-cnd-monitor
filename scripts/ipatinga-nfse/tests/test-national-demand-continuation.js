@@ -47,4 +47,9 @@ sheets['Eventos NFS-e Nacional'].rows.push(['production',key1,'req','1','101101'
 context.processarDocumentosERascunhos_();
 assert.strictEqual(demanda[12], 'BLOCKED_CANCELLED_NFSE', 'cancelled item must block the entire demand even with a ready document');
 assert.strictEqual(dispatched, 0);
+sheets['Eventos NFS-e Nacional'].rows.pop();
+demanda[12] = 'DOCUMENT_PENDING';
+context.processarDocumentosERascunhos_();
+assert.strictEqual(sheets['Documentos NFS-e'].rows[1][8], 'ARCHIVED_PENDING_STATUS', 'a national document without a fresh event proof must not remain READY');
+assert.strictEqual(dispatched, 0);
 console.log('✓ national demands resume without legacy document dispatch');
