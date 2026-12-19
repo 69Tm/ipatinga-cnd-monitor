@@ -5201,6 +5201,9 @@ function classificarAcaoMensagemNf_(message) {
   const body = normalizarTextoBusca_(limitarTexto_(message.getPlainBody() || '', 12000));
   const combined = subject + ' ' + body;
 
+  // Uma instrução de não emitir prevalece mesmo quando o texto também contém
+  // expressões de emissão. A revisão humana deve resolver mensagens ambíguas.
+  if (/\b(?:nao\s+(?:deve\s+|podem?\s+|favor\s+)?(?:emitir|gerar)|suspensao\s+(?:da\s+|de\s+)?emissao|suspender\s+(?:a\s+)?emissao|aguard(?:e|ar)\s+(?:para\s+)?emitir)\b/.test(combined)) return 'SUSPENDER';
   if (/\b(cancelar|cancelamento|cancela)\b/.test(combined)) return 'CANCELAR';
   if (/\b(corrigir|correcao|retificar|carta de correcao)\b/.test(combined)) return 'CORRIGIR';
   if (/\b(reenviar|reiterar|reitero|segunda via|reemissao)\b/.test(combined)) return 'REENVIAR';
@@ -5258,7 +5261,8 @@ function validarRemetenteFiscal_(message) {
     return { valid: false, reason: 'DMARC_FAIL' };
   }
 
-  const authenticated = (auth.dmarc === 'pass') || auth.dkimPassAligned || auth.spfPassAligned;
+  const dmarcAligned = auth.dmarc === 'pass' && auth.dmarcDomain && dominiosAlinhadosRelaxados_(fromDomain, auth.dmarcDomain);
+  const authenticated = dmarcAligned || auth.dkimPassAligned || auth.spfPassAligned;
   if (!authenticated) {
     return { valid: false, reason: 'AUTHENTICATION_INCONCLUSIVE_SPOOF_PROTECTION' };
   }
