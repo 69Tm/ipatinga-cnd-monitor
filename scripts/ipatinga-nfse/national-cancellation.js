@@ -34,7 +34,11 @@ function buildCancellationRequest({ accessKey, authorCnpj, environment, reason, 
 function parseCancellationEvent(body, accessKey) {
   let data;
   try { data = typeof body === 'string' ? JSON.parse(body) : body; } catch (_) { throw new Error('CANCEL_EVENT_RESPONSE_INVALID'); }
-  if (!data || typeof data.eventoXmlGZipB64 !== 'string') throw new Error('CANCEL_EVENT_XML_MISSING');
+  if (!data || typeof data.eventoXmlGZipB64 !== 'string') {
+    const shape = Object.entries(data || {}).map(([key, value]) => `${key}:${Array.isArray(value) ? 'array' : typeof value}`).join(',');
+    console.log(`CANCEL_EVENT_RESPONSE_SHAPE ${shape}`);
+    throw new Error('CANCEL_EVENT_XML_MISSING');
+  }
   let xml;
   try { xml = zlib.gunzipSync(Buffer.from(data.eventoXmlGZipB64, 'base64'), { maxOutputLength: 1000000 }).toString('utf8'); }
   catch (_) { throw new Error('CANCEL_EVENT_XML_INVALID'); }
