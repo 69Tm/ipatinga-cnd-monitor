@@ -2867,6 +2867,8 @@ function testeInfosimplesFgtsUmaVez() {
     cnpj: somenteDigitos_(cnpj)
   };
 
+  const budget = reservarOrcamentoCndPago_('infosimples', cfg.service);
+  if (!budget.allowed) throw new Error(budget.reason);
   const response = UrlFetchApp.fetch(endpoint, {
     method: 'post',
     payload: payload,
@@ -3526,6 +3528,45 @@ function registrarResultadoRenovacaoCnd_(cnpj, tipo, result) {
   }
 }
 
+// Reservas são conservadoras: uma falha de rede pode ser faturada e nunca
+// libera saldo automaticamente. Configuração ausente ou não verificável bloqueia.
+function reservarOrcamentoCndPago_(provider, service) {
+  const lock = LockService.getUserLock();
+  if (!lock || !lock.tryLock(10000)) return { allowed: false, reason: 'CND_BUDGET_LOCK_UNAVAILABLE' };
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const month = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM');
+    const config = parseJson_(props.getProperty('CND_PAID_PRICING_JSON'), null);
+    const pricing = config && config[provider];
+    const price = pricing && pricing.servicePricesCents && pricing.servicePricesCents[String(service || '')];
+    const fixed = pricing && pricing.monthlyFixedCents;
+    const baseline = pricing && pricing.monthlyExistingSpendCents;
+    if (!pricing || pricing.verifiedMonth !== month || pricing.exclusiveAccountUse !== true ||
+        !Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(fixed) || fixed < 0 ||
+        !Number.isSafeInteger(baseline) || baseline < 0) {
+      return { allowed: false, reason: 'CND_BUDGET_PRICING_UNVERIFIED' };
+    }
+    const raw = props.getProperty('CND_PAID_BUDGET_LEDGER_V1');
+    const ledger = raw ? parseJson_(raw, null) : { months: {} };
+    if (!ledger || !ledger.months || typeof ledger.months !== 'object' || Array.isArray(ledger.months)) {
+      return { allowed: false, reason: 'CND_BUDGET_LEDGER_INVALID' };
+    }
+    const previous = ledger.months[month] || { reservedCents: 0, fixedByProvider: {}, baselineByProvider: {} };
+    if (!Number.isSafeInteger(previous.reservedCents) || previous.reservedCents < 0 ||
+        !previous.fixedByProvider || !previous.baselineByProvider) return { allowed: false, reason: 'CND_BUDGET_LEDGER_INVALID' };
+    const oldFixed = previous.fixedByProvider[provider] || 0, oldBaseline = previous.baselineByProvider[provider] || 0;
+    if (!Number.isSafeInteger(oldFixed) || !Number.isSafeInteger(oldBaseline) || oldFixed < 0 || oldBaseline < 0) return { allowed: false, reason: 'CND_BUDGET_LEDGER_INVALID' };
+    const next = previous.reservedCents + price + Math.max(0, fixed - oldFixed) + Math.max(0, baseline - oldBaseline);
+    if (!Number.isSafeInteger(next) || next > 1000) return { allowed: false, reason: 'CND_BUDGET_MONTHLY_LIMIT' };
+    previous.reservedCents = next;
+    previous.fixedByProvider[provider] = Math.max(oldFixed, fixed);
+    previous.baselineByProvider[provider] = Math.max(oldBaseline, baseline);
+    ledger.months[month] = previous;
+    props.setProperty('CND_PAID_BUDGET_LEDGER_V1', JSON.stringify(ledger));
+    return { allowed: true, reservedCents: price, month: month };
+  } finally { lock.releaseLock(); }
+}
+
 function emitirCndViaInfosimples_(cnpj, cfg) {
   const token = String(PropertiesService.getScriptProperties().getProperty(SYSTEM.INFOSIMPLES_TOKEN_PROPERTY) || '').trim();
   if (!token) {
@@ -3557,6 +3598,8 @@ function emitirCndViaInfosimples_(cnpj, cfg) {
   let providerReportedBillable = 'UNKNOWN';
 
   for (let attempt = 1; attempt <= 2; attempt++) {
+    const budget = reservarOrcamentoCndPago_('infosimples', cfg.service);
+    if (!budget.allowed) { lastReason = budget.reason; break; }
     providerHttpAttempts++;
     let response;
     try {
@@ -3923,6 +3966,8 @@ function chamarSerproCndComRenovacaoToken_(payload, consumerKey, consumerSecret)
 }
 
 function chamarSerproCnd_(payload, bearer) {
+  const budget = reservarOrcamentoCndPago_('serpro', 'cnd');
+  if (!budget.allowed) return { httpCode: null, body: {}, cndAttempts: 0, cndResponses: 0, transportError: budget.reason };
   let cndAttempts = 1;
   let cndResponses = 0;
   try {
@@ -5483,9 +5528,16 @@ function processarSolicitacaoNfOperacional_(candidate) {
   // CND Check Gate Real: verifica se as CNDs solicitadas estão válidas ou requerem renovação
   let cndCheckResult = { todasValidas: true };
   if (parsed.cndsExigidas && parsed.cndsExigidas.trim().length > 0) {
-    const dataRefInicial = (typeof message.getDate === 'function' && message.getDate()) ? message.getDate() : new Date();
-    cndCheckResult = verificarCndsSolicitadasParaDemanda_(parsed.cndsExigidas, dataRefInicial);
-    console.log('[FISCAL] CND Check executado para demanda:', JSON.stringify(cndCheckResult));
+    try {
+      const dataRefInicial = (typeof message.getDate === 'function' && message.getDate()) ? message.getDate() : new Date();
+      // A renovação é tratada separadamente no pacote do rascunho. Uma falha de
+      // certidão não deve impedir o despacho da nota solicitado pelo usuário.
+      cndCheckResult = verificarCndsSolicitadasParaDemanda_(parsed.cndsExigidas, dataRefInicial, { allowRenewals: false });
+      console.log('[FISCAL] CND Check: ' + (cndCheckResult.todasValidas ? 'VALIDAS' : 'PENDENTES'));
+    } catch (_) {
+      cndCheckResult = { todasValidas: false };
+      console.log('[FISCAL] CND Check indisponível; validação obrigatória antes do rascunho.');
+    }
   }
 
   const notasSolicitadas = parsed.itens.map(it => it.categoria).join('; ');
