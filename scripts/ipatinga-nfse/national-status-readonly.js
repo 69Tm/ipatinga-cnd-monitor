@@ -8,7 +8,9 @@ const { parseCancellationEvent } = require('./national-cancellation');
 
 // A consulta individual é suportada pela SEFIN, inclusive quando a listagem
 // genérica de eventos não responde. Qualquer formato desconhecido fica pendente.
-const EVENT_TYPES = Object.freeze(['101101', '105102', '305101', '305102', '305103']);
+// Além de cancelamentos, análise fiscal e bloqueios exigem revisão. Um evento
+// encontrado nunca é interpretado como ausência de cancelamento.
+const EVENT_TYPES = Object.freeze(['101101', '101103', '105102', '105104', '105105', '305101', '305102', '305103']);
 
 function classifyAbsentEvent(res, environment) {
   if (!res || res.statusCode !== 404) return false;
