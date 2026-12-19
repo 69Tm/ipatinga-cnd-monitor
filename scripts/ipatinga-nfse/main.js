@@ -9,6 +9,7 @@ const { formatDateBr } = require('./validators');
 const { inspectWsdl } = require('./wsdl');
 const { syncNfse } = require('./sync');
 const { handlePrepare } = require('./prepare');
+const { stageCisurgMirror } = require('./cisurg-mirror-stage');
 const { issueNfse, reconcileRps, reconcileNationalDps, probeProviderHealth, runAutoRecoveryBatch } = require('./issue');
 const { fetchOfficialNfseDocument, fetchNationalOfficialDocument } = require('./documents');
 const { archiveAfterNationalIssue } = require('./national-postissue');
@@ -272,6 +273,8 @@ async function main() {
       }
     } else if (operation === 'prepare') {
       summary = await handlePrepare({ requestId, environment, dryRun });
+    } else if (operation === 'prepare_cisurg') {
+      summary = await stageCisurgMirror({ requestId, environment, dryRun });
     } else if (operation === 'reconcile_rps') {
       if (!certData || !certData.loaded || !certData.isValid) {
         throw new Error('CERT_PASSWORD_MISSING: Reconciliação requer certificado A1 desbloqueado.');

@@ -1,0 +1,25 @@
+'use strict';
+const assert=require('assert'), fs=require('fs'), path=require('path'), vm=require('vm'), crypto=require('crypto');
+const source=fs.readFileSync(path.join(__dirname,'../../../apps-script/Codigo_v3.4.3_patched.gs'),'utf8');
+const context=vm.createContext({console}); vm.runInContext(source,context);
+const id='1234567890abcdef', bytes=Buffer.from('%PDF-fake'), sha=crypto.createHash('sha256').update(bytes).digest('hex');
+let enabled=true, dispatches=0, driveWrites=0, rows=[Array(16).fill('')], staged=[];
+const pattern=Array(16).fill('');pattern[0]='CISURG_PLANTAO_PRESENCIAL';pattern[3]='50.098.089/0001-49';pattern[15]='VALIDADO';
+function sheet(data) { return {getDataRange:()=>({getValues:()=>data}),getRange:(r,c,n=1,m=1)=>({getValues:()=>[data[r-1].slice(c-1,c-1+m)],setValue:v=>{data[r-1][c-1]=v;},setValues:vs=>{vs[0].forEach((v,i)=>data[r-1][c-1+i]=v);}})}; }
+const demand=sheet(rows), patterns=sheet([[],pattern]);
+context.PropertiesService={getScriptProperties:()=>({getProperty:()=>enabled?'true':'false'})};
+context.abrirPlanilhaNfse_=()=>({getSheetByName:n=>n==='Padrões de Emissão'?patterns:n==='Espelhos CISURG'&&staged.length?sheet(staged):null});
+context.garantirSchemaDemandas_=()=>demand;
+context.calcularSha256Blob_=()=>sha;
+context.DriveApp={getFolderById:()=>({getFilesByName:()=>({hasNext:()=>false}),createFile:()=>{driveWrites++;return {setName:()=>({getId:()=> 'abcdefghijk'})};}})};
+context.registrarDemandaNaPlanilha_=a=>{const r=Array(16).fill('');r[2]=a.messageId;r[8]=a.status;r[11]=a.observacoes;r[12]=a.estadoPipeline;r[13]=new Date().toISOString();r[15]=a.ambiente;rows.push(r);return {rowIndex:rows.length,alreadyExists:false};};
+context.dispararWorkflowGitHubNfse_=()=>{dispatches++;};
+const message={getId:()=>id,getPlainBody:()=> 'CNPJ 50.098.089/0001-49',getFrom:()=> 'adm@cisurgmp.mg.gov.br',getAttachments:()=>[{getBytes:()=>Array.from(bytes)}]};
+enabled=false;assert.strictEqual(context.extrairDemandaCisurg_(message).reason,'CISURG_PDF_DISABLED');assert.strictEqual(dispatches,0);
+enabled=true;assert.strictEqual(context.extrairDemandaCisurg_(message).status,'PREPARING');assert.strictEqual(dispatches,1);assert.strictEqual(driveWrites,1);
+assert.strictEqual(context.extrairDemandaCisurg_(message).status,'PREPARING');assert.strictEqual(dispatches,1);
+staged=[['request_id','source_file_id','sha256','status','competencia','valor_centavos','descricao','parsed_at'],[id,'abcdefghijk',sha,'PARSED','11/2026','130000','DESCRITIVO','2026-12-01']];
+const parsed=context.extrairDemandaCisurg_(message);assert.strictEqual(parsed.competencia,'11/2026');assert.strictEqual(rows[1][8],'PENDENTE');assert.strictEqual(rows[1][5],'1300,00');
+assert.strictEqual(context.extrairDemandaCisurg_(message).competencia,'11/2026');assert.strictEqual(dispatches,1);
+rows[1][8]='REVISAO_MANUAL';assert.strictEqual(context.extrairDemandaCisurg_(message).reason,'CISURG_DEMAND_NOT_PENDING');
+console.log('✓ CISURG scanner requires validated identity, uses staged data and never resumes review');

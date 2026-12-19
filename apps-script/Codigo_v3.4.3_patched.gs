@@ -5243,6 +5243,17 @@ function processarSolicitacoesFiscaisGmail_() {
     });
   });
 
+  // Reprocessa espelhos pendentes mesmo quando o email tem mais de 48 horas.
+  const pendingRows = garantirSchemaDemandas_().getDataRange().getValues().slice(1).filter(r => ['CISURG_PARSE_PENDING','PENDENTE'].includes(String(r[8] || '')) && String(r[11] || '').startsWith('CISURG_PDF_V1:')).slice(0, 20);
+  pendingRows.forEach(row => {
+    const id = String(row[2] || '');
+    if (!id || processedMessageIds.has(id)) return;
+    try {
+      const msg = GmailApp.getMessageById(id);
+      if (msg) { const res = processarSolicitacaoNfOperacional_({ message:msg }); if (res && res.dispatched) totalDispatched++; }
+    } catch (_) { console.log('[FISCAL-SCANNER] CISURG_PENDING_READ_FAILED'); }
+  });
+
   console.log('[FISCAL-SCANNER] Backend utilizado: ' + backendUsed + ' | Total despachado: ' + totalDispatched);
   return { dispatchedCount: totalDispatched, backend: backendUsed };
 }
@@ -5386,12 +5397,74 @@ function extrairItensDemandaHic_(bodyText) {
 }
 
 function extrairDemandaCisurg_(message) {
-  // CISURG requer espelho mensal anexo em PDF como fonte de verdade objetiva
-  return {
-    status: 'REVISAO_MANUAL',
-    reason: 'CISURG_ATTACHMENT_PARSER_PENDING_REVIEW',
-    itens: []
-  };
+  const review = reason => ({ status: 'REVISAO_MANUAL', reason: reason, itens: [] });
+  const pending = () => ({ status: 'PREPARING', itens: [] });
+  if (PropertiesService.getScriptProperties().getProperty('NFE_CISURG_PDF_ENABLED') !== 'true') return review('CISURG_PDF_DISABLED');
+  const id = String(message.getId() || '');
+  if (!/^[a-f0-9]{12,32}$/i.test(id)) return review('CISURG_ID_INVALID');
+  const ss = abrirPlanilhaNfse_();
+  const sheet = garantirSchemaDemandas_();
+  const rows = sheet.getDataRange().getValues();
+  const existing = rows.map((r, i) => ({ row: r, index: i + 1 })).filter(x => String(x.row[2] || '').trim() === id);
+  if (existing.length > 1) return review('CISURG_DEMAND_AMBIGUOUS');
+  if (existing.length && !['CISURG_PARSE_PENDING','PENDENTE'].includes(String(existing[0].row[8] || ''))) return review('CISURG_DEMAND_NOT_PENDING');
+  // O CNPJ do tomador declarado no email deve corresponder ao padrão validado.
+  const patternSheet = ss.getSheetByName('Padrões de Emissão');
+  const patterns = patternSheet ? patternSheet.getDataRange().getValues().slice(1).filter(r => String(r[0] || '') === 'CISURG_PLANTAO_PRESENCIAL' && String(r[15] || '').toUpperCase() === 'VALIDADO') : [];
+  const body = String(message.getPlainBody() || '');
+  const cnpjs = body.match(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g) || [];
+  const uniqueCnpjs = [...new Set(cnpjs.map(v => v.replace(/\D/g, '')))];
+  const expectedCnpj = patterns.length === 1 ? String(patterns[0][3] || '').replace(/\D/g, '') : '';
+  if (expectedCnpj.length !== 14 || uniqueCnpjs.length !== 1 || uniqueCnpjs[0] !== expectedCnpj) return review('CISURG_TOMADOR_NOT_CONFIRMED');
+  let rowInfo = existing[0];
+  if (!rowInfo) {
+    if (typeof message.getAttachments !== 'function') return review('CISURG_ATTACHMENT_UNAVAILABLE');
+    const attachments = message.getAttachments({ includeInlineImages: false });
+    if (attachments.length !== 1) return review('CISURG_ATTACHMENT_AMBIGUOUS');
+    const blob = attachments[0];
+    const bytes = blob.getBytes();
+    if (bytes.length < 5 || bytes.length > 8 * 1024 * 1024 || bytes.slice(0, 5).map(x => String.fromCharCode((x + 256) % 256)).join('') !== '%PDF-') return review('CISURG_PDF_INVALID');
+    const sha = calcularSha256Blob_(blob);
+    const folder = DriveApp.getFolderById(SYSTEM.CND_DRIVE_FOLDER_ID);
+    const name = 'DEXMED-CISURG-' + id + '.pdf';
+    const files = folder.getFilesByName(name);
+    let file = files.hasNext() ? files.next() : null;
+    if (file && (files.hasNext() || calcularSha256Blob_(file.getBlob()) !== sha)) return review('CISURG_SOURCE_CONFLICT');
+    if (!file) file = folder.createFile(blob).setName(name);
+    const marker = 'CISURG_PDF_V1:' + file.getId() + ':' + sha + ':1';
+    const reg = registrarDemandaNaPlanilha_({ messageId: id, origem: message.getFrom() || '', status: 'CISURG_PARSE_PENDING', linkGmail: 'https://mail.google.com/mail/u/0/#inbox/' + id, observacoes: marker, estadoPipeline: 'CISURG_PARSE_DISPATCHED', ambiente: 'production' });
+    if (reg.alreadyExists) return review('CISURG_DEMAND_RACE');
+    rowInfo = { index: reg.rowIndex, row: sheet.getRange(reg.rowIndex, 1, 1, 16).getValues()[0] };
+    try { dispararWorkflowGitHubNfse_({ operation:'prepare_cisurg', environment:'production', request_id:id, item_index:'1', dry_run:false }); }
+    catch (_) { sheet.getRange(rowInfo.index, 15).setValue('CISURG_PARSE_DISPATCH_FAILED'); }
+    return pending();
+  }
+  const marker = /^CISURG_PDF_V1:([A-Za-z0-9_-]{10,200}):([a-f0-9]{64}):([1-5])$/.exec(String(rowInfo.row[11] || ''));
+  if (!marker) return review('CISURG_SOURCE_MARKER_INVALID');
+  const stagedSheet = ss.getSheetByName('Espelhos CISURG');
+  const staged = stagedSheet ? stagedSheet.getDataRange().getValues() : [];
+  const headers = ['request_id','source_file_id','sha256','status','competencia','valor_centavos','descricao','parsed_at'];
+  if (staged.length && headers.some((h, i) => staged[0][i] !== h)) return review('CISURG_STAGE_SCHEMA_INVALID');
+  const matches = staged.slice(1).filter(r => String(r[0] || '') === id);
+  if (matches.length > 1) return review('CISURG_STAGE_AMBIGUOUS');
+  if (matches.length === 1) {
+    const r = matches[0], cents = Number(r[5]);
+    if (r[1] !== marker[1] || r[2] !== marker[2] || r[3] !== 'PARSED' || !/^(0[1-9]|1[0-2])\/\d{4}$/.test(String(r[4])) || !Number.isSafeInteger(cents) || cents <= 0 || !String(r[6] || '').trim() || /^[=+@\-]/.test(String(r[6]).trim())) return review('CISURG_STAGE_INVALID');
+    const item = { categoria:'CISURG — Plantão médico presencial', valorStr:formatarMoedaSimples_(cents / 100), descricao:String(r[6]) };
+    sheet.getRange(rowInfo.index, 4, 1, 6).setValues([[String(r[4]), item.categoria, item.valorStr, '', item.descricao, 'PENDENTE']]);
+    sheet.getRange(rowInfo.index, 13, 1, 3).setValues([['READY_TO_DISPATCH', new Date().toISOString(), '']]);
+    return { competencia:String(r[4]), itens:[item], cndsExigidas:'' };
+  }
+  const last = new Date(rowInfo.row[13]).getTime();
+  if (!Number.isFinite(last) || Date.now() - last >= 30 * 60 * 1000) {
+    const attempt = Number(marker[3]);
+    if (attempt >= 5) return review('CISURG_PARSE_RETRY_EXHAUSTED');
+    sheet.getRange(rowInfo.index, 12).setValue('CISURG_PDF_V1:' + marker[1] + ':' + marker[2] + ':' + (attempt + 1));
+    sheet.getRange(rowInfo.index, 14).setValue(new Date().toISOString());
+    try { dispararWorkflowGitHubNfse_({ operation:'prepare_cisurg', environment:'production', request_id:id, item_index:'1', dry_run:false }); }
+    catch (_) { sheet.getRange(rowInfo.index, 15).setValue('CISURG_PARSE_DISPATCH_FAILED'); }
+  }
+  return pending();
 }
 
 function parseMoeda_(str) {
@@ -5501,17 +5574,23 @@ function processarSolicitacaoNfOperacional_(candidate) {
   let parsed;
   if (senderCheck.tomador === 'CISURG') {
     parsed = extrairDemandaCisurg_(message);
+    if (parsed.status === 'PREPARING') return { ok:true, dispatched:false, reason:'CISURG_PARSE_PENDING' };
     if (parsed.status === 'REVISAO_MANUAL') {
       garantirSchemaDemandas_();
-      registrarDemandaNaPlanilha_({
+      const reviewReg = registrarDemandaNaPlanilha_({
         messageId: messageId,
         origem: message.getFrom() || '',
         status: 'REVISAO_MANUAL',
         linkGmail: 'https://mail.google.com/mail/u/0/#inbox/' + messageId,
-        observacoes: 'CISURG — Requer conferência do espelho anexo em PDF',
+        observacoes: parsed.reason || 'CISURG_REVIEW_REQUIRED',
         estadoPipeline: 'REVISAO_MANUAL',
         ambiente: 'production'
       });
+      if (reviewReg.alreadyExists && ['CISURG_PARSE_PENDING','PENDENTE'].includes(reviewReg.currentStatus)) {
+        const reviewSheet = garantirSchemaDemandas_();
+        reviewSheet.getRange(reviewReg.rowIndex, 9).setValue('REVISAO_MANUAL');
+        reviewSheet.getRange(reviewReg.rowIndex, 13, 1, 3).setValues([['REVISAO_MANUAL', new Date().toISOString(), parsed.reason || 'CISURG_REVIEW_REQUIRED']]);
+      }
       return { ok: false, reason: 'CISURG_REVISAO_MANUAL' };
     }
   } else {
