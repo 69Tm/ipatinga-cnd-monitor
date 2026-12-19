@@ -43,6 +43,8 @@ async function run() {
     await require('./test-national-demand-continuation');
     await require('./test-cnd-budget-and-dispatch');
     await require('./test-cisurg-mirror-parser');
+    await require('./test-cisurg-mirror-stage').run();
+    await require('./test-cisurg-gas-pipeline');
     await require('./test-gmail-api-adapter');
     console.log('\n🎉 TODOS OS TESTES PASSARAM COM SUCESSO! ✅\n');
   } catch (err) {

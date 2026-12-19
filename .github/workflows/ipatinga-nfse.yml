@@ -16,6 +16,7 @@ on:
           - historical_analysis
           - sync
           - prepare
+          - prepare_cisurg
           - reconcile_rps
           - reconcile_dps
           - issue
@@ -87,7 +88,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Instalar dependências nativas XML (xmlsec1 e libxml2-utils)
-        run: sudo apt-get update && sudo apt-get install -y xmlsec1 libxml2-utils
+        run: sudo apt-get update && sudo apt-get install -y xmlsec1 libxml2-utils poppler-utils
 
       - name: Configurar Node.js 20.x
         uses: actions/setup-node@v4
