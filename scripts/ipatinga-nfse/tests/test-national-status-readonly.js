@@ -3,7 +3,7 @@ const assert = require('assert');
 const { inspectNationalStatus, EVENT_TYPES } = require('../national-status-readonly');
 
 async function run() {
-  const entry = { environment: 'production', status: 'ISSUED', nfse_chave: '1'.repeat(50) };
+  const entry = { environment: 'production', status: 'ISSUED', provider: 'NATIONAL_ISSUER', nfse_chave: '1'.repeat(50) };
   const args = { entry, environment: 'production', certData: { loaded: true, isValid: true } };
   const absent = { statusCode: 404, body: JSON.stringify({ dataHoraProcessamento: '2026-12-19T12:00:00Z', tipoAmbiente: 1, versaoAplicativo: 'test' }) };
   const checked = [];
@@ -26,6 +26,7 @@ async function run() {
     assert.strictEqual(result.status, 'STATUS_INDETERMINATE');
   }
   await assert.rejects(() => inspectNationalStatus({ ...args, environment: 'homologation' }, deps), /IDENTITY_INVALID/);
+  await assert.rejects(() => inspectNationalStatus({ ...args, entry: { ...entry, provider: 'Ipatinga Sigcorp' } }, deps), /IDENTITY_INVALID/);
   await assert.rejects(() => inspectNationalStatus(args, { ...deps, readDocument: async () => { throw Error('IDENTITY_MISMATCH'); } }), /IDENTITY_MISMATCH/);
   const unavailable = await inspectNationalStatus(args, { ...deps, transport: async () => { throw Error('timeout'); } });
   assert.strictEqual(unavailable.status, 'STATUS_INDETERMINATE');
