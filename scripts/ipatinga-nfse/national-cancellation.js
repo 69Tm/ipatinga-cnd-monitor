@@ -36,7 +36,10 @@ function parseCancellationEvent(body, accessKey) {
   try { data = typeof body === 'string' ? JSON.parse(body) : body; } catch (_) { throw new Error('CANCEL_EVENT_RESPONSE_INVALID'); }
   if (!data || typeof data.eventoXmlGZipB64 !== 'string') {
     const shape = Object.entries(data || {}).map(([key, value]) => `${key}:${Array.isArray(value) ? 'array' : typeof value}`).join(',');
-    console.log(`CANCEL_EVENT_RESPONSE_SHAPE ${shape}`);
+    const list = Array.isArray(data?.eventos) ? data.eventos : [];
+    const first = list[0];
+    const firstShape = first && typeof first === 'object' ? Object.entries(first).map(([key, value]) => `${key}:${Array.isArray(value) ? 'array' : typeof value}`).join(',') : typeof first;
+    console.log(`CANCEL_EVENT_RESPONSE_SHAPE ${shape} count=${list.length} first=${firstShape}`);
     throw new Error('CANCEL_EVENT_XML_MISSING');
   }
   let xml;
