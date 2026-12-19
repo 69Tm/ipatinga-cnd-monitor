@@ -67,7 +67,7 @@ function parseCancellationEvent(body, accessKey) {
   const parsed = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, removeNSPrefix: true }).parse(xml);
   const event = parsed?.evento?.infEvento;
   const request = event?.pedRegEvento?.infPedReg;
-  if (!event || !request || String(request.chNFSe) !== accessKey || !Object.hasOwn(request, 'e101101') || String(event.nSeqEvento) !== '001' || event['@_Id'] !== `EVT${accessKey}101101001`) {
+  if (!event || !request || String(request.chNFSe) !== accessKey || !Object.hasOwn(request, 'e101101') || !/^0{0,2}1$/.test(String(event.nSeqEvento)) || event['@_Id'] !== `EVT${accessKey}101101001`) {
     console.log(`CANCEL_EVENT_DIAGNOSTIC root=${Object.keys(parsed || {}).join(',')} event=${Boolean(event)} request=${Boolean(request)} keyMatches=${String(request?.chNFSe) === accessKey} typePresent=${Boolean(request && Object.hasOwn(request, 'e101101'))} sequence=${String(event?.nSeqEvento || '')} idSuffix=${String(event?.['@_Id'] || '').slice(-12)}`);
     throw new Error('CANCEL_EVENT_IDENTITY_MISMATCH');
   }
