@@ -5592,6 +5592,46 @@ function extrairItensDespachados_(observacoes) {
   };
 }
 
+// Resolve apenas os itens nacionais de uma demanda, sem confundir números
+// municipais com nacionais nem promover uma emissão parcial ou duplicada.
+function resolverItensNacionais_(ledgerData, eventData, requestId, totalRequired) {
+  if (!ledgerData || ledgerData.length < 2) return { status: 'NONE' };
+  const headers = ledgerData[0].map(h => String(h || '').trim().toLowerCase());
+  const required = ['environment', 'request_id', 'item_index', 'status', 'nfse_numero', 'nfse_chave', 'provider'];
+  const cols = required.map(h => headers.indexOf(h));
+  if (cols.some(i => i < 0)) return { status: 'INVALID_SCHEMA' };
+  const [cEnv, cRequest, cItem, cStatus, cNumber, cKey, cProvider] = cols;
+  const rows = ledgerData.slice(1).filter(r => String(r[cEnv] || '').toLowerCase().trim() === 'production' &&
+    String(r[cRequest] || '').trim() === requestId && String(r[cProvider] || '').trim() === 'NATIONAL_ISSUER');
+  if (!rows.length) return { status: 'NONE' };
+  const byIndex = {};
+  for (const row of rows) {
+    const idx = String(row[cItem] || '').trim();
+    if (!/^[1-9]\d*$/.test(idx) || Number(idx) > totalRequired || byIndex[idx]) return { status: 'CONFLICT' };
+    byIndex[idx] = row;
+  }
+  const events = eventData && eventData.length ? eventData : [];
+  if (events.length) {
+    const eventHeaders = events[0].map(h => String(h || '').trim().toLowerCase());
+    if (['environment', 'access_key', 'status'].some(h => eventHeaders.indexOf(h) < 0)) return { status: 'INVALID_SCHEMA' };
+    const eEnv = eventHeaders.indexOf('environment'), eKey = eventHeaders.indexOf('access_key'), eStatus = eventHeaders.indexOf('status');
+    if (rows.some(row => events.slice(1).some(e => String(e[eEnv] || '').trim().toLowerCase() === 'production' &&
+      String(e[eKey] || '').trim() === String(row[cKey] || '').trim() && String(e[eStatus] || '').trim() === 'CANCELLED'))) {
+      return { status: 'CANCELLED' };
+    }
+  }
+  const numbers = [];
+  for (let index = 1; index <= totalRequired; index++) {
+    const row = byIndex[String(index)];
+    if (!row || String(row[cStatus] || '').trim() !== 'ISSUED') return { status: 'PENDING' };
+    const number = String(row[cNumber] || '').trim(), key = String(row[cKey] || '').trim();
+    if (!/^\d+$/.test(number) || !/^\d{50}$/.test(key)) return { status: 'CONFLICT' };
+    numbers.push(number);
+  }
+  if (new Set(numbers).size !== numbers.length) return { status: 'CONFLICT' };
+  return { status: 'ISSUED', numbers: numbers };
+}
+
 function continuarDemandasNfPendentes_() {
   garantirSchemaDemandas_();
   const ss = abrirPlanilhaNfse_();
@@ -5606,6 +5646,10 @@ function continuarDemandasNfPendentes_() {
 
   const rpsData = sheetRps.getDataRange().getValues();
   const notasData = sheetNotas ? sheetNotas.getDataRange().getValues() : [];
+  const sheetNational = ss.getSheetByName('Ledger NFS-e Nacional');
+  const sheetEvents = ss.getSheetByName('Eventos NFS-e Nacional');
+  const nationalData = sheetNational ? sheetNational.getDataRange().getValues() : [];
+  const eventData = sheetEvents ? sheetEvents.getDataRange().getValues() : [];
 
   let count = 0;
 
@@ -5619,6 +5663,24 @@ function continuarDemandasNfPendentes_() {
     const totalRequired = Math.max(notasSol.length, 1);
 
     if (!reqId || status === 'CONCLUÍDA' || status === 'COMPLETED_SENT' || status === 'DRY_RUN_SUCCESS' || pipelineState === 'DRAFT_CREATED' || pipelineState === 'COMPLETED_SENT' || pipelineState === 'LEGACY_TEST_INVALID') continue;
+
+    const national = resolverItensNacionais_(nationalData, eventData, reqId, totalRequired);
+    if (national.status !== 'NONE') {
+      if (status === 'REVISAO_MANUAL' || pipelineState === 'BLOCKED_CANCELLED_NFSE') continue;
+      if (national.status === 'CANCELLED') {
+        sheetDemandas.getRange(rowNum, 13).setValue('BLOCKED_CANCELLED_NFSE');
+        sheetDemandas.getRange(rowNum, 14).setValue(new Date().toISOString());
+        sheetDemandas.getRange(rowNum, 15).setValue('NFS-e nacional cancelada. Rascunho bloqueado.');
+      } else if (national.status === 'ISSUED') {
+        sheetDemandas.getRange(rowNum, 9).setValue('ISSUED');
+        sheetDemandas.getRange(rowNum, 10).setValue(national.numbers.join('; '));
+        if (pipelineState !== 'DOCUMENTS_READY') sheetDemandas.getRange(rowNum, 13).setValue('DOCUMENT_PENDING');
+        sheetDemandas.getRange(rowNum, 14).setValue(new Date().toISOString());
+        count++;
+      }
+      // Pendente, schema inválido e conflito nunca caem no ledger municipal.
+      continue;
+    }
 
     // Busca RPS emitidos correspondentes ao request_id
     const matchingRps = [];
@@ -6093,6 +6155,10 @@ function processarDocumentosERascunhos_() {
   const demandasData = sheetDemandas.getDataRange().getValues();
   const notasData = sheetNotas.getDataRange().getValues();
   const docsData = sheetDocumentos ? sheetDocumentos.getDataRange().getValues() : [];
+  const sheetNational = ss.getSheetByName('Ledger NFS-e Nacional');
+  const sheetEvents = ss.getSheetByName('Eventos NFS-e Nacional');
+  const nationalData = sheetNational ? sheetNational.getDataRange().getValues() : [];
+  const nationalEvents = sheetEvents ? sheetEvents.getDataRange().getValues() : [];
 
   if (demandasData.length < 2) return { ok: true, processed: 0 };
 
@@ -6161,6 +6227,20 @@ function processarDocumentosERascunhos_() {
     // Não aplicar a nova política retroativamente a rascunhos já concluídos.
     if (pipelineState === 'DRAFT_CREATED') continue;
 
+    const totalNational = Math.max(String(row[4] || '').split(';').filter(s => s.trim()).length, 1);
+    const national = resolverItensNacionais_(nationalData, nationalEvents, reqId, totalNational);
+    if (national.status !== 'NONE' && national.status !== 'ISSUED') {
+      const blocked = national.status === 'CANCELLED';
+      sheetDemandas.getRange(rowNum, colPipeline + 1).setValue(blocked ? 'BLOCKED_CANCELLED_NFSE' : 'DOCUMENT_PENDING');
+      sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
+      sheetDemandas.getRange(rowNum, colErro + 1).setValue(blocked ? 'NFS-e nacional cancelada. Rascunho bloqueado.' : 'NATIONAL_DOCUMENT_STATUS_PENDING');
+      continue;
+    }
+    if (national.status === 'ISSUED' && nfseStr.split(';').map(s => s.trim()).filter(Boolean).join(';') !== national.numbers.join(';')) {
+      sheetDemandas.getRange(rowNum, colErro + 1).setValue('NATIONAL_INVOICE_IDENTITY_MISMATCH');
+      continue;
+    }
+
     logs.push('Demanda ' + reqId + ': processando documentos para NFS-e ' + nfseStr);
 
     // 1. Localizar documentos oficiais na aba canônica Documentos NFS-e
@@ -6191,6 +6271,12 @@ function processarDocumentosERascunhos_() {
 
     // 2. Se nenhum documento oficial estiver pronto:
     if (!matchingDocs.length) {
+      if (national.status !== 'NONE') {
+        sheetDemandas.getRange(rowNum, colPipeline + 1).setValue('DOCUMENT_PENDING');
+        sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
+        sheetDemandas.getRange(rowNum, colErro + 1).setValue('NATIONAL_DOCUMENT_STATUS_PENDING');
+        continue;
+      }
       if (pipelineState !== 'DOCUMENT_FETCH_DISPATCHED') {
         try {
           dispararWorkflowGitHubNfse_({
