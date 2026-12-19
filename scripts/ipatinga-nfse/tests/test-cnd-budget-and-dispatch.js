@@ -8,7 +8,7 @@ const values = new Map();
 const props = { getProperty: key => values.get(key) || null, setProperty: (key, value) => values.set(key, value) };
 let lockAllowed = true;
 const context = vm.createContext({ console, PropertiesService: { getScriptProperties: () => props },
-  LockService: { getUserLock: () => ({ tryLock: () => lockAllowed, releaseLock: () => {} }) },
+  LockService: { getScriptLock: () => ({ tryLock: () => lockAllowed, waitLock: () => {}, releaseLock: () => {} }) },
   Utilities: { formatDate: () => '2026-12' } });
 vm.runInContext(source, context);
 const reserve = () => context.reservarOrcamentoCndPago_('infosimples', 'caixa/regularidade');
@@ -43,6 +43,12 @@ const timedOut = context.emitirCndViaInfosimples_('00000000000000', { service:'c
 assert.strictEqual(timedOut.providerHttpAttempts, 1);
 assert.strictEqual(paidCalls, 1);
 assert.strictEqual(JSON.parse(values.get('CND_PAID_BUDGET_LEDGER_V1')).months['2026-12'].reservedCents, 28, 'timeout retains the reservation');
+lockAllowed = false;
+vm.runInContext('monitorFiscalPossuiLock_ = true', context);
+assert.strictEqual(reserve().allowed, true, 'monitor reuses its already-held global lock');
+vm.runInContext('monitorFiscalPossuiLock_ = false', context);
+assert.strictEqual(reserve().reason, 'CND_BUDGET_LOCK_UNAVAILABLE');
+lockAllowed = true;
 
 context.classificarAcaoMensagemNf_ = () => 'EMITIR';
 context.validarRemetenteFiscal_ = () => ({ valid:true, tomador:'HIC', dryRun:false });

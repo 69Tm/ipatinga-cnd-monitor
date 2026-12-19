@@ -2434,10 +2434,15 @@ function validarIntervaloAcionador_(value) { const allowed = [1, 5, 10, 15, 30];
  * MONITORAMENTO
  ***************************************************************/
 
+// Cada execução do Apps Script tem seu próprio contexto. O sinal só é verdadeiro
+// enquanto esta execução detém o lock global do monitor.
+let monitorFiscalPossuiLock_ = false;
+
 function monitorarAlertasEmail() {
   inicializarSistema_();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return { ok: false, alertsSent: 0, aiCalls: 0, message: 'Outra execução ainda está em andamento.' };
+  monitorFiscalPossuiLock_ = true;
   const startedAt = Date.now();
   let alertsSent = 0;
   let aiCalls = 0;
@@ -2497,6 +2502,7 @@ function monitorarAlertasEmail() {
     registrarUltimaExecucao_(startedAt, alertsSent, aiCalls, 'Erro: ' + error.message);
     throw error;
   } finally {
+    monitorFiscalPossuiLock_ = false;
     lock.releaseLock();
   }
 }
@@ -3470,8 +3476,8 @@ function verificarCredenciaisProviderCnd_(cfg) {
 }
 
 function reservarTentativaRenovacaoCnd_(cnpj, tipo) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  const lock = monitorFiscalPossuiLock_ ? null : LockService.getScriptLock();
+  if (lock) lock.waitLock(10000);
 
   try {
     const props = PropertiesService.getScriptProperties();
@@ -3498,13 +3504,13 @@ function reservarTentativaRenovacaoCnd_(cnpj, tipo) {
     props.setProperty(SYSTEM.CND_RENEWAL_STATE_KEY, JSON.stringify(state));
     return { allowed: true };
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
 }
 
 function registrarResultadoRenovacaoCnd_(cnpj, tipo, result) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  const lock = monitorFiscalPossuiLock_ ? null : LockService.getScriptLock();
+  if (lock) lock.waitLock(10000);
 
   try {
     const props = PropertiesService.getScriptProperties();
@@ -3524,15 +3530,15 @@ function registrarResultadoRenovacaoCnd_(cnpj, tipo, result) {
 
     props.setProperty(SYSTEM.CND_RENEWAL_STATE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
 }
 
 // Reservas são conservadoras: uma falha de rede pode ser faturada e nunca
 // libera saldo automaticamente. Configuração ausente ou não verificável bloqueia.
 function reservarOrcamentoCndPago_(provider, service) {
-  const lock = LockService.getUserLock();
-  if (!lock || !lock.tryLock(10000)) return { allowed: false, reason: 'CND_BUDGET_LOCK_UNAVAILABLE' };
+  const lock = monitorFiscalPossuiLock_ ? null : LockService.getScriptLock();
+  if (lock && !lock.tryLock(10000)) return { allowed: false, reason: 'CND_BUDGET_LOCK_UNAVAILABLE' };
   try {
     const props = PropertiesService.getScriptProperties();
     const month = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM');
@@ -3564,7 +3570,7 @@ function reservarOrcamentoCndPago_(provider, service) {
     ledger.months[month] = previous;
     props.setProperty('CND_PAID_BUDGET_LEDGER_V1', JSON.stringify(ledger));
     return { allowed: true, reservedCents: price, month: month };
-  } finally { lock.releaseLock(); }
+  } finally { if (lock) lock.releaseLock(); }
 }
 
 function emitirCndViaInfosimples_(cnpj, cfg) {
