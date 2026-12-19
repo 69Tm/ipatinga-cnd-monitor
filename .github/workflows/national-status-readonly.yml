@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      cisurg_pdf_id:
+        description: ID do PDF de espelho para diagnóstico de leitura (opcional)
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
 jobs:
@@ -58,3 +63,11 @@ jobs:
           INPUT_ITEM_INDEX: ${{ inputs.item_index }}
           INPUT_ENVIRONMENT: ${{ inputs.environment }}
         run: node national-archive-diagnostic.js
+      - if: ${{ inputs.cisurg_pdf_id != '' }}
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - working-directory: scripts/ipatinga-nfse
+        if: ${{ inputs.cisurg_pdf_id != '' }}
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          INPUT_CISURG_PDF_ID: ${{ inputs.cisurg_pdf_id }}
+        run: node cisurg-mirror-diagnostic.js
