@@ -5625,7 +5625,7 @@ function resolverItensNacionais_(ledgerData, eventData, requestId, totalRequired
     const row = byIndex[String(index)];
     if (!row || String(row[cStatus] || '').trim() !== 'ISSUED') return { status: 'PENDING' };
     const number = String(row[cNumber] || '').trim(), key = String(row[cKey] || '').trim();
-    if (!/^\d+$/.test(number) || !/^\d{50}$/.test(key)) return { status: 'CONFLICT' };
+    if (!/^\d+$/.test(number) || !/^[A-Z0-9]{50}$/.test(key)) return { status: 'CONFLICT' };
     numbers.push(number);
   }
   if (new Set(numbers).size !== numbers.length) return { status: 'CONFLICT' };

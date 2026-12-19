@@ -30,6 +30,8 @@ async function run() {
   await assert.rejects(() => inspectNationalStatus(args, { ...deps, readDocument: async () => { throw Error('IDENTITY_MISMATCH'); } }), /IDENTITY_MISMATCH/);
   const unavailable = await inspectNationalStatus(args, { ...deps, transport: async () => { throw Error('timeout'); } });
   assert.strictEqual(unavailable.status, 'STATUS_INDETERMINATE');
+  const alphanumeric = await inspectNationalStatus({ ...args, entry: { ...entry, nfse_chave: 'A' + '1'.repeat(49) } }, deps);
+  assert.strictEqual(alphanumeric.status, 'NO_CANCELLATION_EVENT_FOUND');
   console.log('✓ national read-only status checks passed');
 }
 module.exports = { run };
