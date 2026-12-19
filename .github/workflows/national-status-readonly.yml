@@ -17,6 +17,11 @@ on:
         default: production
         type: choice
         options: [production, homologation]
+      validate_archive:
+        description: Simular validação do XML arquivado (sem gravar)
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -41,3 +46,15 @@ jobs:
           INPUT_ITEM_INDEX: ${{ inputs.item_index }}
           INPUT_ENVIRONMENT: ${{ inputs.environment }}
         run: node national-status-readonly.js
+      - working-directory: scripts/ipatinga-nfse
+        if: ${{ inputs.validate_archive }}
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
+          DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '16Dw9pUbpv_ViCP6a2MAgUbW1h37t3859' }}
+          NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
+          NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
+          INPUT_REQUEST_ID: ${{ inputs.request_id }}
+          INPUT_ITEM_INDEX: ${{ inputs.item_index }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+        run: node national-archive-diagnostic.js

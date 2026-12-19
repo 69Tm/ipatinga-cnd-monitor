@@ -46,6 +46,7 @@ test('gate nacional consulta exclusivamente a aba nacional', async () => {
   const gate = docs => async url => url.includes('/token') ? json({ access_token:'unit-token' }) : json({ values: decodeURIComponent(url).includes('Ledger NFS-e Nacional') ? [h,issued] : docs });
   assert.equal(await run({ ...env, PENDING_CHECK_MODE:'national' }, gate([dh]), () => {}), 1);
   assert.equal(await run({ ...env, PENDING_CHECK_MODE:'national' }, gate([dh,doc]), () => {}), 0);
+  assert.equal(await run({ ...env, PENDING_CHECK_MODE:'national', NATIONAL_STATUS_FINALIZATION_ENABLED:'true' }, gate([dh,doc]), () => {}), 1);
   await assert.rejects(run({ ...env, PENDING_CHECK_MODE:'national' }, gate([]), () => {}), /NATIONAL_DOCUMENT_SCHEMA_INVALID/);
 });
 

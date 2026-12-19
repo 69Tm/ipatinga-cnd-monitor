@@ -84,7 +84,7 @@ async function checkPending(env = process.env, fetchImpl = fetch) {
     { headers: { Authorization: 'Bearer ' + token.access_token } }, 'GOOGLE_SHEETS');
   const entries = parseNationalLedgerRows(rows);
   const plan = planNationalWork(entries, docs && docs.values);
-  return plan.reconcile.length + plan.archive.length;
+  return plan.reconcile.length + plan.archive.length + (env.NATIONAL_STATUS_FINALIZATION_ENABLED === 'true' ? plan.verify.length : 0);
 }
 
 async function run(env = process.env, fetchImpl = fetch, write = fs.appendFileSync) {

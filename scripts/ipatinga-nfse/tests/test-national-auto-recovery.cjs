@@ -17,7 +17,7 @@ test('reconcilia somente pendências nacionais de produção sem emitir nem reen
     archiveAfterNationalIssue: async () => 'ARCHIVED_PENDING_STATUS',
     submit: () => assert.fail('reenviar é proibido')
   });
-  assert.deepEqual(result, { examined: 2, issued: 1, unresolved: 1, documentsPending: 0, archiveRetries: 0 });
+  assert.deepEqual(result, { examined: 2, issued: 1, unresolved: 1, documentsPending: 0, archiveRetries: 0, statusChecks: 0, documentsReady: 0, cancelled: 0 });
   assert.deepEqual(calls.map(c => c.requestId), ['a', 'b']);
 });
 
@@ -32,6 +32,7 @@ test('identifica apenas XML nacional ausente e rejeita documentos divergentes', 
   const valid = ['a','1','','123','NFSE_XML','SEFIN_NACIONAL','file','a'.repeat(64),'ARCHIVED_PENDING_STATUS'];
   assert.equal(planNationalWork([e], [DOC_HEADERS]).archive.length, 1);
   assert.equal(planNationalWork([e], [DOC_HEADERS, valid]).archive.length, 0);
+  assert.equal(planNationalWork([e], [DOC_HEADERS, valid]).verify.length, 1);
   assert.throws(() => planNationalWork([e], [DOC_HEADERS, [...valid.slice(0,3), '999', ...valid.slice(4)]]), /NATIONAL_DOCUMENT_IDENTITY_MISMATCH/);
   assert.throws(() => planNationalWork([e], [DOC_HEADERS, valid, valid]), /NATIONAL_DOCUMENT_AMBIGUOUS/);
   assert.equal(planNationalWork([{ ...e, provider:'LEGACY_ABRASF' }], [DOC_HEADERS]).archive.length, 0);

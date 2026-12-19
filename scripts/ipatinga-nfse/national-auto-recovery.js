@@ -5,14 +5,16 @@ const { archiveAfterNationalIssue } = require('./national-postissue');
 const { readSheetValues } = require('./google');
 const { CONFIG } = require('./config');
 const { planNationalWork, parseNationalLedgerRows } = require('./national-work-plan');
+const { finalizeNationalDocument } = require('./national-finalize-document');
 
 async function recoverNationalPending({ certData }, dependencies = {}) {
   const read = dependencies.readSheetValues || readSheetValues;
   const spreadsheetId = dependencies.spreadsheetId || CONFIG.SHEETS.SPREADSHEET_ID;
   const entries = parseNationalLedgerRows(await read(spreadsheetId, "'Ledger NFS-e Nacional'!A:S"));
-  const docs = await read(spreadsheetId, "'Documentos NFS-e'!A:I");
+  const docs = await read(spreadsheetId, "'Documentos NFS-e'!A:K");
   const plan = planNationalWork(entries, docs);
-  const summary = { examined: plan.reconcile.length, issued: 0, unresolved: 0, documentsPending: 0, archiveRetries: plan.archive.length };
+  const finalizationEnabled = dependencies.finalizationEnabled ?? (process.env.NATIONAL_STATUS_FINALIZATION_ENABLED === 'true');
+  const summary = { examined: plan.reconcile.length, issued: 0, unresolved: 0, documentsPending: 0, archiveRetries: plan.archive.length, statusChecks: finalizationEnabled ? plan.verify.length : 0, documentsReady: 0, cancelled: 0 };
   for (const entry of plan.reconcile) {
     try {
       const res = await (dependencies.reconcileNationalDps || reconcileNationalDps)({
@@ -37,6 +39,14 @@ async function recoverNationalPending({ certData }, dependencies = {}) {
       if (status !== 'ARCHIVED_PENDING_STATUS') summary.documentsPending++;
     } catch (_) { summary.documentsPending++; }
   }
+  for (const entry of finalizationEnabled ? plan.verify : []) {
+    try {
+      const result = await (dependencies.finalizeNationalDocument || finalizeNationalDocument)({ entry, certData }, dependencies);
+      if (result.status === 'READY') summary.documentsReady++;
+      else if (result.status === 'CANCELLED') summary.cancelled++;
+      else summary.documentsPending++;
+    } catch (_) { summary.documentsPending++; }
+  }
   return summary;
 }
 
@@ -50,6 +60,9 @@ async function main() {
     console.log(`NATIONAL_RECOVERY_UNRESOLVED=${result.unresolved}`);
     console.log(`NATIONAL_RECOVERY_DOCUMENTS_PENDING=${result.documentsPending}`);
     console.log(`NATIONAL_RECOVERY_ARCHIVE_RETRIES=${result.archiveRetries}`);
+    console.log(`NATIONAL_RECOVERY_STATUS_CHECKS=${result.statusChecks}`);
+    console.log(`NATIONAL_RECOVERY_DOCUMENTS_READY=${result.documentsReady}`);
+    console.log(`NATIONAL_RECOVERY_CANCELLED=${result.cancelled}`);
     if (result.unresolved || result.documentsPending) process.exitCode = 1;
   } finally { cleanupCertificate(); }
 }
