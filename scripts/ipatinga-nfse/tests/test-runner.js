@@ -30,6 +30,7 @@ async function run() {
     await require('./test-provider-routing-and-recovery');
     await require('./test-national-provider').run();
     await require('./test-national-cancellation').run();
+    await require('./test-national-status-readonly').run();
     await require('./test-national-document').run();
     await require('./test-national-archive').run();
     await require('./test-national-bridge').run();
