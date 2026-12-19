@@ -39,6 +39,7 @@ async function run() {
     await require('./test-all-six-certificates');
     await require('./test-documents').runDocumentsTests();
     await require('./test-apps-script-engine');
+    await require('./test-fiscal-mail-safety');
     await require('./test-gmail-api-adapter');
     console.log('\n🎉 TODOS OS TESTES PASSARAM COM SUCESSO! ✅\n');
   } catch (err) {
