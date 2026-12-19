@@ -24,7 +24,7 @@ function classifyAbsentEvent(res, environment) {
 
 async function inspectNationalStatus({ entry, environment, certData }, dependencies = {}) {
   if (!['production', 'homologation'].includes(environment)) throw new Error('NATIONAL_STATUS_ENVIRONMENT_INVALID');
-  if (!entry || entry.environment !== environment || entry.status !== 'ISSUED' || entry.provider !== 'NATIONAL_ISSUER' || !/^\d{50}$/.test(String(entry.nfse_chave || ''))) throw new Error('NATIONAL_STATUS_LEDGER_IDENTITY_INVALID');
+  if (!entry || entry.environment !== environment || entry.status !== 'ISSUED' || entry.provider !== 'NATIONAL_ISSUER' || !/^[A-Z0-9]{50}$/.test(String(entry.nfse_chave || ''))) throw new Error('NATIONAL_STATUS_LEDGER_IDENTITY_INVALID');
   if (!certData?.loaded || !certData?.isValid) throw new Error('CERT_INVALID');
   const readDocument = dependencies.readDocument || readNationalOfficialNfse;
   const transport = dependencies.transport || executeHttpRequest;

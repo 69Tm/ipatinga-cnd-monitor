@@ -15,6 +15,7 @@ const first = row(1,'ISSUED','101',key1), second = row(2,'ISSUED','102',key2);
 const resolve = (data, events = [eventHeaders], total = 2) => context.resolverItensNacionais_(data, events, 'req', total);
 assert.strictEqual(resolve([headers, first]).status, 'PENDING');
 assert.strictEqual(resolve([headers, first, second]).status, 'ISSUED');
+assert.strictEqual(resolve([headers, first, row(2,'ISSUED','102','A' + '2'.repeat(49))]).status, 'ISSUED');
 assert.strictEqual(Array.from(resolve([headers, first, second]).numbers).join(','), '101,102');
 assert.strictEqual(resolve([headers, first, first]).status, 'CONFLICT');
 assert.strictEqual(resolve([headers, first, row(2,'ISSUED','101',key2)]).status, 'CONFLICT');
