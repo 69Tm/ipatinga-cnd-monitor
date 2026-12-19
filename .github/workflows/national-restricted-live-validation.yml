@@ -2,11 +2,6 @@ name: Validação Real Produção Restrita Nacional (SEFIN/ADN)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/ipatinga-nfse/**'
-      - '.github/workflows/national-restricted-live-validation.yml'
 
 concurrency:
   group: nfse-production-mutation
@@ -50,7 +45,7 @@ jobs:
           NFE_CERT_DRIVE_FILE_ID: ${{ vars.NFE_CERT_DRIVE_FILE_ID || '14TajJJtjSurR2tuYakbdW4dCHPHkqulb' }}
           NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
           NATIONAL_PRODUCTION_WRITE_ENABLED: 'false'
-        run: node live-restricted-validation.js
+        run: node diagnostic-events-readonly.js
 
       - name: Upload Relatório de Validação Restrita
         if: always()
