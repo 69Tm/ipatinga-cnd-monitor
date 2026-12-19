@@ -11,6 +11,7 @@ async function run() {
   const status = await inspectNationalStatus(args, deps);
   assert.strictEqual(status.status, 'NO_CANCELLATION_EVENT_FOUND');
   assert.strictEqual(checked.length, EVENT_TYPES.length);
+  assert.ok(EVENT_TYPES.includes('105104'), 'cancellation accepted after fiscal review must be checked');
   assert.ok(checked.every(req => req.method === 'GET'));
   assert.ok(checked.every(req => req.url.startsWith('https://sefin.nfse.gov.br/SefinNacional/')));
   const xml = `<evento><infEvento Id="EVT${entry.nfse_chave}101101001"><nSeqEvento>001</nSeqEvento><pedRegEvento><infPedReg><chNFSe>${entry.nfse_chave}</chNFSe><e101101/></infPedReg></pedRegEvento></infEvento></evento>`;
