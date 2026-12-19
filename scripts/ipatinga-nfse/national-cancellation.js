@@ -52,7 +52,9 @@ function parseCancellationEvent(body, accessKey) {
   try {
     if (encoded.trim().startsWith('<')) xml = encoded;
     else {
-      const bytes = Buffer.from(encoded, 'base64');
+      let bytes = Buffer.from(encoded, 'base64');
+      // O GET da SEFIN pode encapsular o conteúdo gzip/base64 em outro base64.
+      if (bytes.subarray(0, 4).toString('ascii') === 'H4sI') bytes = Buffer.from(bytes.toString('ascii'), 'base64');
       xml = (bytes[0] === 0x1f && bytes[1] === 0x8b ? zlib.gunzipSync(bytes, { maxOutputLength: 1000000 }) : bytes).toString('utf8');
     }
     if (Buffer.byteLength(xml, 'utf8') > 1000000) throw new Error('size');

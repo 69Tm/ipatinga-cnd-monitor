@@ -41,6 +41,7 @@ async function run() {
   const body = JSON.stringify({ eventoXmlGZipB64: zlib.gzipSync(Buffer.from(eventXml)).toString('base64') });
   const eventItem = { chaveAcesso: params.accessKey, tipoEvento: 101101, numeroPedidoRegistroEvento: 1, arquivoXml: zlib.gzipSync(Buffer.from(eventXml)).toString('base64') };
   assert.strictEqual(parseCancellationEvent({ eventos: [eventItem] }, params.accessKey).status, 'CANCELLED');
+  assert.strictEqual(parseCancellationEvent({ eventos: [{ ...eventItem, arquivoXml: Buffer.from(eventItem.arquivoXml).toString('base64') }] }, params.accessKey).status, 'CANCELLED');
   assert.throws(() => parseCancellationEvent({ eventos: [{ ...eventItem, chaveAcesso: '2'.repeat(50) }] }, params.accessKey), /CANCEL_EVENT_LIST_IDENTITY_MISMATCH/);
   assert.throws(() => parseCancellationEvent({ eventos: [eventItem, eventItem] }, params.accessKey), /CANCEL_EVENT_LIST_IDENTITY_MISMATCH/);
   const transport = async ({ method }) => { if (method === 'GET') return { statusCode: 404 }; posts++; return { statusCode: 200, body }; };
