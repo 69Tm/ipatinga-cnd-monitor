@@ -59,3 +59,11 @@ jobs:
           INPUT_CANCELLATION_REASON: ${{ inputs.reason }}
           INPUT_ENVIRONMENT: ${{ inputs.environment }}
         run: node national-cancellation-live.js
+      - name: Guardar evento fiscal oficial
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evento-cancelamento-${{ github.run_id }}
+          path: scripts/ipatinga-nfse/official-event/cancellation.xml
+          retention-days: 3
+          if-no-files-found: warn
