@@ -1,5 +1,8 @@
 'use strict';
 
+// Todos os testes usam dados fictícios, independentemente do ambiente do runner.
+process.env.NFE_PAYMENT_INSTRUCTIONS = 'Banco fictício 000 Agência 0000 Conta 0000';
+
 console.log('====================================================');
 console.log('   INICIANDO BATERIA DE TESTES UNITARIOS NFS-E     ');
 console.log('====================================================');

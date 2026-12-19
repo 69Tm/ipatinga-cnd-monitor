@@ -151,6 +151,7 @@ async function run() {
     demandas: demandRows(mockDemandas),
     tomadores: tomadorRows(mockTomadores),
     patterns: patternRows(mockPatterns),
+    paymentInstructions: 'Banco Exemplo; Agencia 0001; Conta 00000000-0',
     notas: []
   });
 

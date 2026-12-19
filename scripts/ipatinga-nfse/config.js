@@ -91,6 +91,7 @@ function sanitize(input) {
     process.env.NFE_CERT_PASSWORD,
     process.env.GOOGLE_SERVICE_ACCOUNT_JSON,
     process.env.NFSE_DOCUMENT_CALLBACK_SECRET,
+    process.env.NFE_PAYMENT_INSTRUCTIONS,
     process.env.GEMINI_KEY,
     process.env.BARK_KEY,
     process.env.SMTP_PASSWORD,
@@ -99,10 +100,11 @@ function sanitize(input) {
   ].filter(s => s && String(s).length > 3);
 
   secretsToRedact.forEach(sec => {
-    try {
-      const escaped = String(sec).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      text = text.replace(new RegExp(escaped, 'g'), '***REDACTED***');
-    } catch (_) {}
+    const raw = String(sec);
+    const xml = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+    for (const value of new Set([raw, xml, JSON.stringify(raw).slice(1, -1), JSON.stringify(xml).slice(1, -1)])) {
+      if (value.length > 3) text = text.split(value).join('***REDACTED***');
+    }
   });
 
   // Redige padroes tipicos de certificados / chaves privadas
