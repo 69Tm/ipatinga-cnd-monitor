@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const { XMLValidator } = require('fast-xml-parser');
+const { assertDemandStillDispatchable } = require('../issue');
 const {
   demandRows,
   tomadorRows,
@@ -74,6 +75,12 @@ assert.strictEqual(cisurg.candidates[0].descricao, `DESCRIÇÃO EXATA DO ESPELHO
 const missingPayment = prepareDemand({ requestId: 'req-cisurg', demandas, tomadores, patterns, paymentInstructions: '' });
 assert.strictEqual(missingPayment.validationStatus, 'REVISAO_MANUAL');
 assert.ok(missingPayment.blockingReasons.includes('PAYMENT_INSTRUCTIONS_MISSING'));
+const held = demandas.map(d => d.requestId === 'req-cisurg' ? { ...d, status:'REVISAO_MANUAL' } : d);
+assert.ok(prepareDemand({ requestId:'req-cisurg', demandas:held, tomadores, patterns, paymentInstructions }).blockingReasons.includes('DEMAND_IN_MANUAL_REVIEW'));
+assert.doesNotThrow(() => assertDemandStillDispatchable(demandasRaw, 'req-cisurg'));
+const heldRaw = demandasRaw.map(r => r[0] === 'req-cisurg' ? [...r.slice(0,5), 'REVISAO_MANUAL', ...r.slice(6)] : r);
+assert.throws(() => assertDemandStillDispatchable(heldRaw, 'req-cisurg'), /DEMAND_SUBMISSION_BLOCKED_BY_STATUS/);
+assert.throws(() => assertDemandStillDispatchable([...demandasRaw, demandasRaw[2]], 'req-cisurg'), /DEMAND_SUBMISSION_IDENTITY_AMBIGUOUS/);
 const withBank = demandas.map(d => d.requestId === 'req-cisurg' ? { ...d, descricaoObrigatoria: [`DESCRIÇÃO EXATA DO ESPELHO MENSAL\n\n${paymentInstructions}`] } : d);
 const noDuplicate = prepareDemand({ requestId: 'req-cisurg', demandas: withBank, tomadores, patterns, paymentInstructions });
 assert.strictEqual(noDuplicate.candidates[0].descricao.split(paymentInstructions).length - 1, 1);

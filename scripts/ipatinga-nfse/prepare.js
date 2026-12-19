@@ -511,6 +511,7 @@ function prepareDemand({ requestId, demandas, tomadores, patterns, notas = [], n
 
   const blockingReasons = [];
   const warnings = [];
+  if (['REVISAO_MANUAL', 'SUSPENDED'].includes(String(demanda.status || '').trim().toUpperCase())) blockingReasons.push('DEMAND_IN_MANUAL_REVIEW');
   const paymentBlock = String(paymentInstructions || '').trim();
   if (!paymentBlock) blockingReasons.push('PAYMENT_INSTRUCTIONS_MISSING');
 

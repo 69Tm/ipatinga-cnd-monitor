@@ -52,6 +52,7 @@ lockAllowed = true;
 
 context.classificarAcaoMensagemNf_ = () => 'EMITIR';
 context.validarRemetenteFiscal_ = () => ({ valid:true, tomador:'HIC', dryRun:false });
+context.verificarSuspensaoFiscalPosterior_ = () => 'CLEAR';
 context.extrairItensDemandaHic_ = () => ({ competencia:'11/2026', itens:[{ categoria:'HIC', valorStr:'10,00', descricao:'' }], cndsExigidas:'CRF FGTS' });
 context.verificarCndsSolicitadasParaDemanda_ = () => { throw Error('PROVIDER_UNAVAILABLE'); };
 context.registrarDemandaNaPlanilha_ = () => ({ rowIndex:2, alreadyExists:false });
