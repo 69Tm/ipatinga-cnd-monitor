@@ -49,7 +49,9 @@ async function run() {
   const transport = async ({ method }) => { if (method === 'GET') return { statusCode: 404 }; posts++; return { statusCode: 200, body }; };
   const options = { accessKey: params.accessKey, signedXml: result.xml, certData, transport, store, validateXml: async () => {}, baseUrl: 'https://sefin.producaorestrita.nfse.gov.br/SefinNacional' };
   assert.strictEqual((await submitOnce(options)).status, 'CANCELLED');
-  assert.strictEqual((await submitOnce(options)).status, 'ALREADY_CANCELLED');
+  await assert.rejects(() => submitOnce(options), /CANCEL_RECONCILIATION_REQUIRED/);
+  assert.strictEqual(posts, 1);
+  assert.strictEqual((await submitOnce({ ...options, transport: async () => ({ statusCode: 200, body }) })).status, 'CANCELLED');
   assert.strictEqual(posts, 1);
   record = null;
   await assert.rejects(() => submitOnce({ ...options, transport: async () => ({ statusCode: 403 }) }), /CANCEL_PRECHECK_HTTP_403/);

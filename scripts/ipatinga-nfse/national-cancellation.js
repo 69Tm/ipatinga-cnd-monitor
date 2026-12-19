@@ -82,7 +82,6 @@ async function submitOnce({ accessKey, signedXml, certData, transport, baseUrl, 
   if (!certData?.loaded || !certData?.isValid) throw new Error('CERT_INVALID');
   const url = `${baseUrl}/nfse/${accessKey}/eventos/101101/1`;
   const prior = await store.read(accessKey);
-  if (prior?.status === 'CANCELLED') return { status: 'ALREADY_CANCELLED' };
   const existing = await transport({ method: 'GET', url, certData, timeout: 30000 });
   if (existing.statusCode === 200) {
     const result = parseCancellationEvent(existing.body, accessKey);

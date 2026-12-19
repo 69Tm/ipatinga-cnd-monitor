@@ -10,7 +10,7 @@ const { CONFIG } = require('./config');
 const { loadNationalLedger, findNationalLedgerEntry } = require('./national-ledger');
 const { readNationalOfficialNfse } = require('./national-document');
 const { executeHttpRequest, DEFAULT_SEFIN_PRODUCTION_URL, DEFAULT_SEFIN_RESTRICTED_URL } = require('./national-emissor-provider');
-const { createSheetIfNotExists, readSheetValues, updateSheetValues, appendSheetValues, uploadDriveBuffer } = require('./google');
+const { createSheetIfNotExists, readSheetValues, updateSheetValues, appendSheetValues } = require('./google');
 const { buildCancellationRequest, submitOnce } = require('./national-cancellation');
 
 const TAB = 'Eventos NFS-e Nacional';
@@ -72,8 +72,12 @@ async function cancelNationalInvoice({ environment, requestId, itemIndex, expect
   const result = await submitOnce({ accessKey: expectedKey, signedXml: signed.xml, certData, transport: executeHttpRequest,
     baseUrl: environment === 'production' ? DEFAULT_SEFIN_PRODUCTION_URL : DEFAULT_SEFIN_RESTRICTED_URL,
     store, validateXml: xml => validateCancellationXml(xml, certData) });
-  if (result.xml) await uploadDriveBuffer(Buffer.from(result.xml, 'utf8'), `NFSE-${entry.nfse_numero}-CANCELAMENTO-OFICIAL.xml`, 'application/xml');
-  return { status: result.status, nfseNumero: entry.nfse_numero, accessKey: expectedKey, eventId: result.eventId || '' };
+  if (result.xml) {
+    const output = path.join(__dirname, 'official-event');
+    fs.mkdirSync(output, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(output, 'cancellation.xml'), result.xml, { mode: 0o600 });
+  }
+  return { status: result.status, nfseNumero: entry.nfse_numero, accessKey: expectedKey, eventId: result.eventId || '', processedAt: result.processedAt || '' };
 }
 
 module.exports = { cancelNationalInvoice, validateCancellationXml };
