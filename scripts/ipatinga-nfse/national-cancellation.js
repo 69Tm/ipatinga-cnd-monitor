@@ -57,8 +57,11 @@ function parseCancellationEvent(body, accessKey) {
     }
     if (Buffer.byteLength(xml, 'utf8') > 1000000) throw new Error('size');
   }
-  catch (_) { throw new Error('CANCEL_EVENT_XML_INVALID'); }
-  if (XMLValidator.validate(xml) !== true) throw new Error('CANCEL_EVENT_XML_INVALID');
+  catch (_) { console.log(`CANCEL_EVENT_FORMAT_ERROR encodedLength=${encoded.length} rawXml=${encoded.trim().startsWith('<')} prefixHex=${Buffer.from(encoded, 'base64').subarray(0, 4).toString('hex')}`); throw new Error('CANCEL_EVENT_XML_INVALID'); }
+  if (XMLValidator.validate(xml) !== true) {
+    console.log(`CANCEL_EVENT_FORMAT_ERROR encodedLength=${encoded.length} rawXml=${encoded.trim().startsWith('<')} prefixHex=${Buffer.from(encoded, 'base64').subarray(0, 4).toString('hex')} decodedLength=${xml.length} xmlPrefix=${xml.trim().startsWith('<')}`);
+    throw new Error('CANCEL_EVENT_XML_INVALID');
+  }
   const parsed = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, removeNSPrefix: true }).parse(xml);
   const event = parsed?.evento?.infEvento;
   const request = event?.pedRegEvento?.infPedReg;
