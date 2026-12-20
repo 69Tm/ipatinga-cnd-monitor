@@ -19,6 +19,7 @@ let body='';const draft={getId:()=> 'draft'};const thread={getId:()=> 'thread',g
 ctx.GmailApp={getMessageById:()=>({getThread:()=>thread,getSubject:()=> 'Teste',getFrom:()=> 'saudesemg@gmail.com'}),getDrafts:()=>[]};
 let result=ctx.processarDocumentosERascunhos_();assert.equal(result.draftsCreated,1,JSON.stringify(result.logs));assert.match(body,/NFS-e CANCELADA/);assert.match(body,/NFS-e nº 3 — CANCELADA — Competência 11\/2026 \(R\$ 10,00\)/);assert.doesNotMatch(body,/OUTRA-NOTA|17.030/);assert.match(body,/CRF FGTS — última disponível, sem validade atual confirmada/);assert.match(body,/certidões pendentes: CRF FGTS \(última disponível anexada\)/);assert.equal(demand[12],'DRAFT_CREATED');
 // Cancelamento ainda não confirmado: o rascunho de teste deve alertar que será cancelado.
-demand[12]='DOCUMENT_PENDING';doc[8]='READY';doc[10]='SEFIN_EVENT_CHECK_V1:'+new Date().toISOString();sheets['Eventos NFS-e Nacional'].rows.pop();body='';
+demand[12]='DOCUMENT_PENDING';doc[8]='READY';doc[10]='SEFIN_EVENT_CHECK_V1:'+new Date().toISOString();sheets['Eventos NFS-e Nacional'].rows.pop();sheets.Notas.rows[1][1]='CANCELADA';body='';
 result=ctx.processarDocumentosERascunhos_();assert.equal(result.draftsCreated,1,JSON.stringify(result.logs));assert.match(body,/TESTE: cancelamento automático solicitado/);
+assert.doesNotMatch(body,/NFS-e CANCELADA/);
 console.log('✓ cancelled and pending-cancellation test drafts carry explicit warnings');

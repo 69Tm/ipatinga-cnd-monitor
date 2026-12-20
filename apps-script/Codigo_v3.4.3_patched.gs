@@ -6497,7 +6497,10 @@ function processarDocumentosERascunhos_() {
 
     // Verificar se a nota fiscal está CANCELADA resolvendo colunas por cabeçalhos reais
     let isNotaCancelada = false;
-    if (notasData && notasData.length > 1) {
+    const nationalHeaders = nationalData.length ? nationalData[0].map(h => String(h || '').trim().toLowerCase()) : [];
+    const nationalReqCol = nationalHeaders.indexOf('request_id'), nationalEnvCol = nationalHeaders.indexOf('environment');
+    const hasNationalRequest = nationalReqCol >= 0 && nationalEnvCol >= 0 && nationalData.slice(1).some(r => String(r[nationalReqCol] || '').trim() === reqId && String(r[nationalEnvCol] || '').toLowerCase() === 'production');
+    if (!hasNationalRequest && notasData && notasData.length > 1) {
       const nHeaders = notasData[0].map(h => String(h || '').toLowerCase().trim());
       const cNum = nHeaders.findIndex(h => h.includes('número') || h.includes('numero') || h.includes('nfs-e') || h.includes('nº'));
       const cStatus = nHeaders.findIndex(h => h === 'status');
