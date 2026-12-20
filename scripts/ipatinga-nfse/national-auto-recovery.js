@@ -7,6 +7,7 @@ const { readSheetValues } = require('./google');
 const { CONFIG } = require('./config');
 const { planNationalWork, parseNationalLedgerRows, planCorrectableRetries } = require('./national-work-plan');
 const { finalizeNationalDocument } = require('./national-finalize-document');
+const { recoverDispatchFailure } = require('./national-dispatch-fallback');
 
 async function recoverNationalPending({ certData }, dependencies = {}) {
   const read = dependencies.readSheetValues || readSheetValues;
@@ -63,6 +64,10 @@ async function recoverNationalPending({ certData }, dependencies = {}) {
       else if (result.status === 'CANCELLED') summary.cancelled++;
       else summary.documentsPending++;
     } catch (_) { summary.documentsPending++; }
+  }
+  if (dependencies.dispatchFallbackEnabled ?? (process.env.NATIONAL_DISPATCH_FALLBACK_ENABLED === 'true')) {
+    try { summary.dispatchFallback = await (dependencies.recoverDispatchFailure || recoverDispatchFailure)({certData},dependencies); }
+    catch (_) { summary.dispatchFallback = {selected:1,error:'NATIONAL_DISPATCH_FALLBACK_FAILED'}; summary.unresolved++; }
   }
   return summary;
 }

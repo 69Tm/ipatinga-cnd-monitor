@@ -111,3 +111,13 @@ test('gate nacional inclui somente rejeição corrigível quando o recurso está
   assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED:'true'},fetch,()=>{}),1);
   row[14]='E0008,E9999';assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED:'true'},fetch,()=>{}),0);
 });
+
+test('gate nacional encontra falha 401 recuperável apenas com fallback habilitado', async () => {
+  const h=['environment','request_id','item_index','dps_id','dps_numero','dps_serie','status','allocated_at','submitted_at','nfse_numero','nfse_chave','protocolo','attempt_count','last_attempt_at','provider_error_codes','provider_message','error','document_model','provider'];
+  const dh=['request_id','item_index','rps_numero','nfse_numero','tipo','source','drive_file_id','sha256','status'];
+  const {HEADERS}=require('../national-dispatch-fallback');const row=Array(16).fill('');row[1]='PSF <saudesemg@gmail.com>';row[2]='1a290aebfdd860d5';row[4]='CISURG';row[5]='10,00';row[8]='ERRO';row[12]='DISPATCH_ERROR';row[13]=new Date().toISOString();row[14]='GitHub Dispatch HTTP 401: Bad credentials';row[15]='production';
+  const fetch=async url=>url.includes('/token')?json({access_token:'unit-token'}):json({values:decodeURIComponent(url).includes('Ledger NFS-e Nacional')?[h]:decodeURIComponent(url).includes('Demandas')?[HEADERS,row]:[dh]});
+  assert.equal(await run({...env,PENDING_CHECK_MODE:'national'},fetch,()=>{}),0);
+  assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_DISPATCH_FALLBACK_ENABLED:'true'},fetch,()=>{}),1);
+  row[14]='GitHub Dispatch HTTP 500: error';assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_DISPATCH_FALLBACK_ENABLED:'true'},fetch,()=>{}),0);
+});
