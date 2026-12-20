@@ -6865,7 +6865,7 @@ function processarDocumentosERascunhos_() {
         for (const td of threadDraftsList) {
           try {
             const candMsg = td.getMessage();
-            const candBody = candMsg ? (candMsg.getPlainBody() || candMsg.getBody() || '') : '';
+            const candBody = candMsg ? String(candMsg.getPlainBody() || candMsg.getBody() || '').replace(/\r\n/g, '\n') : '';
             const candAtts = candMsg ? candMsg.getAttachments() : [];
 
             let matches = true;
