@@ -48,7 +48,7 @@ jobs:
         working-directory: scripts/ipatinga-nfse
       - run: node tests/test-dispatch-fallback.js
         working-directory: scripts/ipatinga-nfse
-      - name: Consultar e reconciliar sem reenviar DPS
+      - name: Recuperar demandas e reconciliar com idempotência
         working-directory: scripts/ipatinga-nfse
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
