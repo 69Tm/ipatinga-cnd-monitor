@@ -6497,7 +6497,10 @@ function processarDocumentosERascunhos_() {
 
     // Verificar se a nota fiscal está CANCELADA resolvendo colunas por cabeçalhos reais
     let isNotaCancelada = false;
-    if (notasData && notasData.length > 1) {
+    const nationalHeaders = nationalData.length ? nationalData[0].map(h => String(h || '').trim().toLowerCase()) : [];
+    const nationalReqCol = nationalHeaders.indexOf('request_id'), nationalEnvCol = nationalHeaders.indexOf('environment');
+    const hasNationalRequest = nationalReqCol >= 0 && nationalEnvCol >= 0 && nationalData.slice(1).some(r => String(r[nationalReqCol] || '').trim() === reqId && String(r[nationalEnvCol] || '').toLowerCase() === 'production');
+    if (!hasNationalRequest && notasData && notasData.length > 1) {
       const nHeaders = notasData[0].map(h => String(h || '').toLowerCase().trim());
       const cNum = nHeaders.findIndex(h => h.includes('número') || h.includes('numero') || h.includes('nfs-e') || h.includes('nº'));
       const cStatus = nHeaders.findIndex(h => h === 'status');
@@ -6731,7 +6734,7 @@ function processarDocumentosERascunhos_() {
           let valServicos = null;
 
           // 1. Tentar obter da aba Notas usando cabeçalhos reais
-          if (notasData && notasData.length > 1) {
+          if (d.source !== 'SEFIN_NACIONAL' && notasData && notasData.length > 1) {
             const nHeaders = notasData[0].map(h => String(h || '').toLowerCase().trim());
             const cNum = nHeaders.findIndex(h => h === 'nº' || h === 'nº nfs-e' || h === 'numero' || h === 'número');
             const cComp = nHeaders.findIndex(h => h.includes('competência') || h.includes('competencia'));
@@ -6759,7 +6762,26 @@ function processarDocumentosERascunhos_() {
             }
           }
 
-          // 2. Fallback: extrair diretamente do arquivo XML oficial no Drive se algum campo estiver ausente
+          // A numeração municipal e nacional pode coincidir. No documento
+          // nacional, os dados vêm do XML e da chave do ledger, nunca de Notas.
+          if (d.source === 'SEFIN_NACIONAL') {
+            try {
+              const xml = DriveApp.getFileById(d.driveFileId).getBlob().getDataAsString('utf-8');
+              const tag = name => (xml.match(new RegExp('<(?:[A-Za-z0-9]+:)?' + name + '[^>]*>([^<]+)</', 'i')) || [])[1] || '';
+              const numero = tag('nNFSe').trim(), data = tag('dCompet').trim(), valor = tag('vServ').trim();
+              const h = nationalData[0].map(x => String(x || '').trim().toLowerCase());
+              const indices = ['environment','request_id','item_index','nfse_numero','nfse_chave'].map(x => h.indexOf(x));
+              const rows = indices.every(x => x >= 0) ? nationalData.slice(1).filter(r => String(r[indices[0]] || '').toLowerCase() === 'production' && String(r[indices[1]] || '') === reqId && String(r[indices[2]] || '') === d.itemIndex && String(r[indices[3]] || '') === d.nfseNumero) : [];
+              const key = rows.length === 1 ? String(rows[0][indices[4]] || '').trim() : '';
+              const match = data.match(/^(\d{4})-(\d{2})-\d{2}$/);
+              if (numero !== d.nfseNumero || !/^[0-9]{50}$/.test(key) || !match || !/^\d+(?:\.\d{1,2})?$/.test(valor)) throw new Error('NATIONAL_DRAFT_IDENTITY_INVALID');
+              codVerif = key; chaveAcesso = key; compNota = match[2] + '/' + match[1]; valServicos = Number(valor);
+            } catch (eNationalDraft) {
+              draftDataValid = false; draftDataError = 'NATIONAL_DRAFT_IDENTITY_INVALID'; break;
+            }
+          }
+
+          // 2. Fallback municipal: extrair diretamente do XML oficial.
           if (!codVerif || !compNota || valServicos === null) {
             try {
               const f = DriveApp.getFileById(d.driveFileId);
