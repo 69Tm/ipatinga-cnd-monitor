@@ -22,4 +22,4 @@ const {HEADERS,recoverDispatchFailure,compareAndSetDemandStatus}=require('./nati
  } finally {
   if(id){try{await getDriveClient().files.delete({fileId:id});console.log('SCRATCH_CLEANUP=OK')}catch(_){console.error('SCRATCH_CLEANUP_FAILED');process.exitCode=1}}
  }
-})().catch(e=>{console.error(/^SCRATCH_[A-Z_]+$/.test(e.message)?e.message:'SCRATCH_API_FAILED');process.exitCode=1});
+})().catch(e=>{console.error(/^SCRATCH_[A-Z_]+$/.test(e.message)?e.message:'SCRATCH_API_FAILED', 'HTTP_STATUS='+String(Number(e.response?.status || e.code) || 0), 'REASONS='+JSON.stringify((e.errors||[]).map(x=>String(x.reason||'').replace(/[^a-zA-Z0-9_]/g,'')).slice(0,3)));process.exitCode=1});
