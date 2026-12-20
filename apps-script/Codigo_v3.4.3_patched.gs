@@ -5938,7 +5938,9 @@ function continuarDemandasNfPendentes_() {
 
     const national = resolverItensNacionais_(nationalData, eventData, reqId, totalRequired);
     if (national.status !== 'NONE') {
-      if (status === 'REVISAO_MANUAL') continue;
+      // Uma consulta indisponível não impede preparar rascunho de uma nota já
+      // cancelada e confirmada no ledger. Suspensão recebida continua em revisão.
+      if (status === 'REVISAO_MANUAL' && !(national.status === 'CANCELLED' && String(row[14] || '').trim() === 'SUSPENSION_CHECK_UNAVAILABLE')) continue;
       if (national.status === 'CANCELLED') {
         sheetDemandas.getRange(rowNum, 9).setValue('ISSUED');
         sheetDemandas.getRange(rowNum, 10).setValue(national.numbers.join('; '));

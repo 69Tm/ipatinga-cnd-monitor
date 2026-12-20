@@ -20,6 +20,7 @@ assert.strictEqual(Array.from(resolve([headers, first, second]).numbers).join(',
 assert.strictEqual(resolve([headers, first, first]).status, 'CONFLICT');
 assert.strictEqual(resolve([headers, first, row(2,'ISSUED','101',key2)]).status, 'CONFLICT');
 assert.strictEqual(resolve([headers, first, second], [eventHeaders, ['production',key1,'req','1','101101','CANCELLED']]).status, 'CANCELLED');
+assert.strictEqual(Array.from(resolve([headers, first, second], [eventHeaders, ['production',key1,'req','1','101101','CANCELLED']]).numbers).join(','), '101,102');
 assert.strictEqual(resolve([headers, row(1,'ISSUED','101',key1,'Ipatinga Sigcorp')]).status, 'NONE');
 assert.strictEqual(resolve([['wrong'], first]).status, 'INVALID_SCHEMA');
 
@@ -47,6 +48,10 @@ sheets['Eventos NFS-e Nacional'].rows.push(['production',key1,'req','1','101101'
 context.processarDocumentosERascunhos_();
 assert.strictEqual(demanda[12], 'DOCUMENT_PENDING', 'cancelled item requires validated official document, not a permanent draft block');
 assert.strictEqual(dispatched, 0);
+demanda[8]='REVISAO_MANUAL';demanda[12]='REVISAO_MANUAL';demanda[14]='SUSPENSION_RECEIVED_AFTER_REQUEST';
+context.continuarDemandasNfPendentes_();assert.strictEqual(demanda[8],'REVISAO_MANUAL');
+demanda[14]='SUSPENSION_CHECK_UNAVAILABLE';context.continuarDemandasNfPendentes_();
+assert.strictEqual(demanda[8],'ISSUED');assert.strictEqual(demanda[12],'DOCUMENT_PENDING');
 sheets['Eventos NFS-e Nacional'].rows.pop();
 demanda[12] = 'DOCUMENT_PENDING';
 context.processarDocumentosERascunhos_();
