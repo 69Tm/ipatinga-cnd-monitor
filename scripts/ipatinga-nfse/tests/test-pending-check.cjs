@@ -121,3 +121,14 @@ test('gate nacional encontra falha 401 recuperável apenas com fallback habilita
   assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_DISPATCH_FALLBACK_ENABLED:'true'},fetch,()=>{}),1);
   row[14]='GitHub Dispatch HTTP 500: error';assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_DISPATCH_FALLBACK_ENABLED:'true'},fetch,()=>{}),0);
 });
+
+test('cancelamento de teste pendente mantém gate ativo mesmo com documento pronto', async () => {
+ const h=['environment','request_id','item_index','dps_id','dps_numero','dps_serie','status','allocated_at','submitted_at','nfse_numero','nfse_chave','protocolo','attempt_count','last_attempt_at','provider_error_codes','provider_message','error','document_model','provider'];
+ const row=Array(19).fill('');row[0]='production';row[1]='1a290aebfdd860d5';row[2]='1';row[3]='DPS1';row[6]='ISSUED';row[9]='3';row[10]='1'.repeat(50);row[18]='NATIONAL_ISSUER';
+ const dh=['request_id','item_index','rps_numero','nfse_numero','tipo','source','drive_file_id','sha256','status'];const doc=[row[1],'1','','3','NFSE_XML','SEFIN_NACIONAL','file','a'.repeat(64),'READY'];
+ const th=['message_id','sender','created_at','policy'],t=[row[1],'saudesemg@gmail.com','2026-12-20','AUTO_CANCEL_AFTER_ISSUE_V1'];
+ const eh=['environment','access_key','request_id','item_index','event_type','status','updated_at','event_id'];let events=[eh];
+ const fetch=async url=>url.includes('/token')?json({access_token:'unit-token'}):json({values:decodeURIComponent(url).includes('Ledger NFS-e Nacional')?[h,row]:decodeURIComponent(url).includes('Testes NFS-e')?[th,t]:decodeURIComponent(url).includes('Eventos NFS-e Nacional')?events:[dh,doc]});
+ assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_TEST_AUTOCANCEL_ENABLED:'true'},fetch,()=>{}),1);
+ events=[eh,['production',row[10],row[1],'1','101101','CANCELLED','','event']];assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_TEST_AUTOCANCEL_ENABLED:'true'},fetch,()=>{}),0);
+});

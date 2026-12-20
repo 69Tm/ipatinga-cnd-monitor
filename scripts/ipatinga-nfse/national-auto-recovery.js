@@ -1,6 +1,7 @@
 'use strict';
 const { reconcileNationalDps, issueNfse } = require('./issue');
-const { guardTestAutoCancelConfiguration } = require('./national-test-autocancel');
+const { guardTestAutoCancelConfiguration, cancelTestInvoiceIfRequired } = require('./national-test-autocancel');
+const { planTestCancellations } = require('./national-test-cancellation-plan');
 const { loadCertificate, cleanupCertificate } = require('./certificate');
 const { archiveAfterNationalIssue } = require('./national-postissue');
 const { readSheetValues } = require('./google');
@@ -17,6 +18,18 @@ async function recoverNationalPending({ certData }, dependencies = {}) {
   const plan = planNationalWork(entries, docs);
   const finalizationEnabled = dependencies.finalizationEnabled ?? (process.env.NATIONAL_STATUS_FINALIZATION_ENABLED === 'true');
   const summary = { examined: plan.reconcile.length, issued: 0, unresolved: 0, documentsPending: 0, archiveRetries: plan.archive.length, statusChecks: finalizationEnabled ? plan.verify.length : 0, documentsReady: 0, cancelled: 0 };
+  const cancelEnabled = dependencies.testAutocancelEnabled ?? (process.env.NATIONAL_TEST_AUTOCANCEL_ENABLED === 'true');
+  if (cancelEnabled) {
+    const tests=await read(spreadsheetId,"'Testes NFS-e'!A:D"), events=await read(spreadsheetId,"'Eventos NFS-e Nacional'!A:H");
+    const cancellations=planTestCancellations(entries,tests,events);
+    summary.testCancellationPending=0;
+    for(const entry of cancellations) {
+      try {
+        const result=await (dependencies.cancelTestInvoiceIfRequired || cancelTestInvoiceIfRequired)({requestId:entry.request_id,itemIndex:Number(entry.item_index),environment:'production',certData},dependencies);
+        if(result!=='CANCELLED')summary.testCancellationPending++;
+      } catch (_) { summary.testCancellationPending++; }
+    }
+  }
   const retryEnabled = dependencies.retryEnabled ?? (process.env.NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED === 'true');
   const retries = retryEnabled ? planCorrectableRetries(entries, dependencies.now ?? Date.now()) : [];
   if (retryEnabled) { summary.correctionAttempts = 0; summary.correctionUnresolved = 0; }
@@ -86,7 +99,7 @@ async function main() {
     console.log(`NATIONAL_RECOVERY_DOCUMENTS_READY=${result.documentsReady}`);
     console.log(`NATIONAL_RECOVERY_CANCELLED=${result.cancelled}`);
     if (result.correctionAttempts !== undefined) console.log(`NATIONAL_CORRECTION_ATTEMPTS=${result.correctionAttempts}`);
-    if (result.unresolved || result.documentsPending || result.correctionUnresolved) process.exitCode = 1;
+    if (result.unresolved || result.documentsPending || result.correctionUnresolved || result.testCancellationPending) process.exitCode = 1;
   } finally { cleanupCertificate(); }
 }
 if (require.main === module) main().catch(() => { console.error('NATIONAL_RECOVERY_FAILED'); process.exitCode = 1; });

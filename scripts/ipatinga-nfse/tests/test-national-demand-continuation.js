@@ -45,7 +45,7 @@ assert.strictEqual(demanda[14], 'NATIONAL_DOCUMENT_STATUS_PENDING');
 sheets['Documentos NFS-e'].rows.push(['req','1','','101','NFSE_XML','SEFIN_NACIONAL','file','abc','READY']);
 sheets['Eventos NFS-e Nacional'].rows.push(['production',key1,'req','1','101101','CANCELLED']);
 context.processarDocumentosERascunhos_();
-assert.strictEqual(demanda[12], 'BLOCKED_CANCELLED_NFSE', 'cancelled item must block the entire demand even with a ready document');
+assert.strictEqual(demanda[12], 'DOCUMENT_PENDING', 'cancelled item requires validated official document, not a permanent draft block');
 assert.strictEqual(dispatched, 0);
 sheets['Eventos NFS-e Nacional'].rows.pop();
 demanda[12] = 'DOCUMENT_PENDING';

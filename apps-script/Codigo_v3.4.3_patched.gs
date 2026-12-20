@@ -5855,13 +5855,14 @@ function resolverItensNacionais_(ledgerData, eventData, requestId, totalRequired
     byIndex[idx] = row;
   }
   const events = eventData && eventData.length ? eventData : [];
+  let cancelled = false;
   if (events.length) {
     const eventHeaders = events[0].map(h => String(h || '').trim().toLowerCase());
     if (['environment', 'access_key', 'status'].some(h => eventHeaders.indexOf(h) < 0)) return { status: 'INVALID_SCHEMA' };
     const eEnv = eventHeaders.indexOf('environment'), eKey = eventHeaders.indexOf('access_key'), eStatus = eventHeaders.indexOf('status');
     if (rows.some(row => events.slice(1).some(e => String(e[eEnv] || '').trim().toLowerCase() === 'production' &&
       String(e[eKey] || '').trim() === String(row[cKey] || '').trim() && String(e[eStatus] || '').trim() === 'CANCELLED'))) {
-      return { status: 'CANCELLED' };
+      cancelled = true;
     }
   }
   const numbers = [];
@@ -5873,7 +5874,7 @@ function resolverItensNacionais_(ledgerData, eventData, requestId, totalRequired
     numbers.push(number);
   }
   if (new Set(numbers).size !== numbers.length) return { status: 'CONFLICT' };
-  return { status: 'ISSUED', numbers: numbers };
+  return { status: cancelled ? 'CANCELLED' : 'ISSUED', numbers: numbers };
 }
 
 function verificarSuspensaoFiscalPosterior_(message) {
@@ -5937,11 +5938,13 @@ function continuarDemandasNfPendentes_() {
 
     const national = resolverItensNacionais_(nationalData, eventData, reqId, totalRequired);
     if (national.status !== 'NONE') {
-      if (status === 'REVISAO_MANUAL' || pipelineState === 'BLOCKED_CANCELLED_NFSE') continue;
+      if (status === 'REVISAO_MANUAL') continue;
       if (national.status === 'CANCELLED') {
-        sheetDemandas.getRange(rowNum, 13).setValue('BLOCKED_CANCELLED_NFSE');
+        sheetDemandas.getRange(rowNum, 9).setValue('ISSUED');
+        sheetDemandas.getRange(rowNum, 10).setValue(national.numbers.join('; '));
+        sheetDemandas.getRange(rowNum, 13).setValue('DOCUMENT_PENDING');
         sheetDemandas.getRange(rowNum, 14).setValue(new Date().toISOString());
-        sheetDemandas.getRange(rowNum, 15).setValue('NFS-e nacional cancelada. Rascunho bloqueado.');
+        sheetDemandas.getRange(rowNum, 15).setValue('NFS-e cancelada: rascunho deve identificar o cancelamento.');
       } else if (national.status === 'ISSUED') {
         sheetDemandas.getRange(rowNum, 9).setValue('ISSUED');
         sheetDemandas.getRange(rowNum, 10).setValue(national.numbers.join('; '));
@@ -6430,6 +6433,8 @@ function processarDocumentosERascunhos_() {
   const sheetEvents = ss.getSheetByName('Eventos NFS-e Nacional');
   const nationalData = sheetNational ? sheetNational.getDataRange().getValues() : [];
   const nationalEvents = sheetEvents ? sheetEvents.getDataRange().getValues() : [];
+  const testSheet = ss.getSheetByName('Testes NFS-e');
+  const testData = testSheet ? testSheet.getDataRange().getValues() : [];
 
   if (demandasData.length < 2) return { ok: true, processed: 0 };
 
@@ -6461,7 +6466,7 @@ function processarDocumentosERascunhos_() {
     const nfseStr = String(row[colNfse] || '').trim();
     const cndsExigidas = String(row[colCnds] || '').trim();
 
-    if (!reqId || status !== 'ISSUED' || pipelineState === 'LEGACY_TEST_INVALID' || pipelineState === 'BLOCKED_CANCELLED_NFSE') {
+    if (!reqId || status !== 'ISSUED' || pipelineState === 'LEGACY_TEST_INVALID') {
       continue;
     }
 
@@ -6487,37 +6492,30 @@ function processarDocumentosERascunhos_() {
       }
     }
 
-    if (isNotaCancelada) {
-      sheetDemandas.getRange(rowNum, colPipeline + 1).setValue('BLOCKED_CANCELLED_NFSE');
-      sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
-      sheetDemandas.getRange(rowNum, colErro + 1).setValue('NFS-e ' + nfseStr + ' cancelada. Rascunho bloqueado.');
-      logs.push('Demanda ' + reqId + ': NFS-e ' + nfseStr + ' cancelada. Draft bloqueado.');
-      continue;
-    }
-
-    // Não aplicar a nova política retroativamente a rascunhos já concluídos.
-    if (pipelineState === 'DRAFT_CREATED') continue;
-
     const nationalCancelledDoc = docsData.slice(1).some(d => String(d[0] || '').trim() === reqId &&
       String(d[4] || '').trim() === 'NFSE_XML' && String(d[5] || '').trim() === 'SEFIN_NACIONAL' &&
       String(d[8] || '').trim() === 'CANCELLED');
-    if (nationalCancelledDoc) {
-      sheetDemandas.getRange(rowNum, colPipeline + 1).setValue('BLOCKED_CANCELLED_NFSE');
-      sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
-      sheetDemandas.getRange(rowNum, colErro + 1).setValue('NFS-e nacional cancelada. Rascunho bloqueado.');
+    const testHeaders = ['message_id','sender','created_at','policy'];
+    const testSchemaValid = testData.length && testHeaders.every((h,i)=>testData[0][i]===h);
+    const tests = testSchemaValid ? testData.slice(1).filter(r=>String(r[0]||'')===reqId && r[1]==='saudesemg@gmail.com' && r[3]==='AUTO_CANCEL_AFTER_ISSUE_V1') : [];
+    if (tests.length > 1) { sheetDemandas.getRange(rowNum, colErro + 1).setValue('TEST_REGISTRY_AMBIGUOUS'); continue; }
+    const isTest = tests.length === 1;
+    if (extrairPrimeiroEmail_(String(row[1] || '')) === 'saudesemg@gmail.com' && !isTest) {
+      sheetDemandas.getRange(rowNum, colErro + 1).setValue('TEST_REGISTRY_MISSING_OR_INVALID');
       continue;
     }
+    if (pipelineState === 'DRAFT_CREATED' && !isNotaCancelada && !nationalCancelledDoc && !isTest) continue;
 
     const totalNational = Math.max(String(row[4] || '').split(';').filter(s => s.trim()).length, 1);
     const national = resolverItensNacionais_(nationalData, nationalEvents, reqId, totalNational);
-    if (national.status !== 'NONE' && national.status !== 'ISSUED') {
+    if (national.status !== 'NONE' && !['ISSUED','CANCELLED'].includes(national.status)) {
       const blocked = national.status === 'CANCELLED';
       sheetDemandas.getRange(rowNum, colPipeline + 1).setValue(blocked ? 'BLOCKED_CANCELLED_NFSE' : 'DOCUMENT_PENDING');
       sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
       sheetDemandas.getRange(rowNum, colErro + 1).setValue(blocked ? 'NFS-e nacional cancelada. Rascunho bloqueado.' : 'NATIONAL_DOCUMENT_STATUS_PENDING');
       continue;
     }
-    if (national.status === 'ISSUED' && nfseStr.split(';').map(s => s.trim()).filter(Boolean).join(';') !== national.numbers.join(';')) {
+    if (['ISSUED','CANCELLED'].includes(national.status) && nfseStr.split(';').map(s => s.trim()).filter(Boolean).join(';') !== national.numbers.join(';')) {
       sheetDemandas.getRange(rowNum, colErro + 1).setValue('NATIONAL_INVOICE_IDENTITY_MISMATCH');
       continue;
     }
@@ -6548,7 +6546,7 @@ function processarDocumentosERascunhos_() {
           }
         }
 
-        if (dReqId === reqId && dTipo === 'NFSE_XML' && dStatus === 'READY' && dFileId && dSha256 && !dFileId.startsWith('OFFICIAL_BYTES_VALIDATED_')) {
+        if (dReqId === reqId && dTipo === 'NFSE_XML' && (dStatus === 'READY' || (dStatus === 'CANCELLED' && String(dRow[10] || '').trim() === 'SEFIN_CANCELLED_CONFIRMED')) && dFileId && dSha256 && !dFileId.startsWith('OFFICIAL_BYTES_VALIDATED_')) {
           matchingDocs.push({
             requestId: dReqId,
             itemIndex: String(dRow[1] || '1').trim(),
@@ -6661,13 +6659,25 @@ function processarDocumentosERascunhos_() {
         if (found.length !== 1) return false;
         const d = found[0], match = String(d[10] || '').trim().match(/^SEFIN_EVENT_CHECK_V1:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/);
         const age = match ? Date.now() - Date.parse(match[1]) : NaN;
-        return String(d[5] || '').trim() === 'SEFIN_NACIONAL' && String(d[8] || '').trim() === 'READY' &&
+        const statusOk = doc.status === 'CANCELLED' ? String(d[8] || '').trim() === 'CANCELLED' && String(d[10] || '').trim() === 'SEFIN_CANCELLED_CONFIRMED' :
+          String(d[8] || '').trim() === 'READY' && Number.isFinite(age) && age >= 0 && age <= 10 * 60 * 1000;
+        return String(d[5] || '').trim() === 'SEFIN_NACIONAL' && statusOk &&
           String(d[3] || '').trim() === doc.nfseNumero && String(d[6] || '').trim() === doc.driveFileId &&
-          String(d[7] || '').trim() === doc.sha256 && Number.isFinite(age) && age >= 0 && age <= 10 * 60 * 1000;
+          String(d[7] || '').trim() === doc.sha256;
       });
       const latestEvents = sheetEvents ? sheetEvents.getDataRange().getValues() : [];
       const latestNational = resolverItensNacionais_(nationalData, latestEvents, reqId, totalNational);
-      if (!fresh || latestNational.status !== 'ISSUED') {
+      const ledgerHeaders = nationalData.length ? nationalData[0].map(h=>String(h||'').trim().toLowerCase()) : [];
+      const eventHeaders = latestEvents.length ? latestEvents[0].map(h=>String(h||'').trim().toLowerCase()) : [];
+      const li = ['environment','request_id','item_index','nfse_chave'].map(h=>ledgerHeaders.indexOf(h));
+      const ei = ['environment','access_key','event_type','status'].map(h=>eventHeaders.indexOf(h));
+      const docEventsMatch = li.every(i=>i>=0) && ei.every(i=>i>=0) && nationalDocs.every(doc=>{
+        const ledger = nationalData.slice(1).filter(r=>String(r[li[0]]||'').toLowerCase()==='production' && String(r[li[1]]||'')===reqId && String(r[li[2]]||'')===doc.itemIndex);
+        if (ledger.length!==1) return false;
+        const events=latestEvents.slice(1).filter(e=>String(e[ei[0]]||'').toLowerCase()==='production' && String(e[ei[1]]||'')===String(ledger[0][li[3]]||'') && String(e[ei[2]]||'')==='101101' && String(e[ei[3]]||'')==='CANCELLED');
+        return events.length <= 1 && (events.length===1) === (doc.status==='CANCELLED');
+      });
+      if (!fresh || !docEventsMatch || !['ISSUED','CANCELLED'].includes(latestNational.status) || latestNational.status !== national.status) {
         sheetDemandas.getRange(rowNum, colPipeline + 1).setValue('DOCUMENT_PENDING');
         sheetDemandas.getRange(rowNum, colErro + 1).setValue('NATIONAL_STATUS_RECHECK_REQUIRED');
         continue;
@@ -6752,7 +6762,7 @@ function processarDocumentosERascunhos_() {
             break;
           }
 
-          let linha = '• NFS-e nº ' + d.nfseNumero + ' — Competência ' + compNota + ' (R$ ' + Number(valServicos).toFixed(2).replace('.', ',') + ')' +
+          let linha = '• NFS-e nº ' + d.nfseNumero + (d.status === 'CANCELLED' ? ' — CANCELADA' : '') + ' — Competência ' + compNota + ' (R$ ' + Number(valServicos).toFixed(2).replace('.', ',') + ')' +
             '\n  Código de Verificação: ' + codVerif;
           if (chaveAcesso && chaveAcesso !== 'N/A' && chaveAcesso.trim() !== '') {
             linha += '\n  Chave de Acesso: ' + chaveAcesso;
@@ -6767,7 +6777,10 @@ function processarDocumentosERascunhos_() {
           continue;
         }
 
-        const body = 'Prezados,\n\n' +
+        const warning = (isNotaCancelada || national.status === 'CANCELLED' || nationalCancelledDoc) ?
+          'ATENÇÃO: NFS-e CANCELADA. Documento sem validade para cobrança.\n\n' :
+          (isTest ? 'TESTE: cancelamento automático solicitado. Não utilizar para cobrança.\n\n' : '');
+        const body = warning + 'Prezados,\n\n' +
           'Seguem anexos os documentos fiscais referentes aos serviços prestados:\n\n' +
           linhasNotas.join('\n\n') + '\n\n' +
           (cndCheck.cndsParaAnexo.length ? 'Certidões anexadas:\n' + cndCheck.cndsParaAnexo.map(c => '• ' + c.tipo).join('\n') + '\n\n' : '') +
@@ -6814,6 +6827,7 @@ function processarDocumentosERascunhos_() {
             for (const d of matchingDocs) {
               if (!candBody.includes(d.nfseNumero)) { matches = false; break; }
             }
+            if (warning && !candBody.startsWith(warning)) matches = false;
             if (candBody.includes('Chave de Acesso: N/A')) matches = false;
             if (!linhasNotas.every(linha => candBody.includes(linha))) matches = false;
             if (!cndCheck.cndsParaAnexo.every(c => candBody.includes(c.tipo))) matches = false;

@@ -1,0 +1,11 @@
+'use strict';
+const assert=require('assert');
+const {planTestCancellations,TEST_HEADERS,EVENT_HEADERS}=require('../national-test-cancellation-plan');
+const id='1a290aebfdd860d5',key='1'.repeat(50),e={environment:'production',request_id:id,item_index:'1',status:'ISSUED',provider:'NATIONAL_ISSUER',nfse_chave:key};
+const t=[TEST_HEADERS,[id,'saudesemg@gmail.com','2026-12-20','AUTO_CANCEL_AFTER_ISSUE_V1']], ev=[EVENT_HEADERS];
+assert.equal(planTestCancellations([e],t,ev).length,1);
+ev.push(['production',key,id,'1','101101','SUBMITTING','','']);assert.equal(planTestCancellations([e],t,ev).length,1);
+ev[1][5]='CANCELLED';assert.equal(planTestCancellations([e],t,ev).length,0);
+assert.throws(()=>planTestCancellations([e,{...e}],t,ev),/AMBIGUOUS/);
+assert.equal(planTestCancellations([{...e,status:'UNKNOWN_AFTER_TIMEOUT'}],t,ev).length,0);
+console.log('✓ cancellation queue is independent of document and draft status');

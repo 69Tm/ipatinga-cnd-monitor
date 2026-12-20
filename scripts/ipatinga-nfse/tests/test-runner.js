@@ -47,6 +47,8 @@ async function run() {
     await require('./test-cisurg-gas-pipeline');
     await require('./test-test-sender-routing');
     await require('./test-test-autocancel').run();
+    await require('./test-cancellation-plan');
+    await require('./test-independent-draft');
     await require('./test-fms-prepare');
     await require('./test-dispatch-fallback').run();
     await require('./test-gmail-api-adapter');

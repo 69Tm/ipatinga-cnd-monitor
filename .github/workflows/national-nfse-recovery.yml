@@ -42,6 +42,7 @@ jobs:
           NATIONAL_STATUS_FINALIZATION_ENABLED: ${{ vars.NATIONAL_STATUS_FINALIZATION_ENABLED || 'false' }}
           NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED: ${{ vars.NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED || 'false' }}
           NATIONAL_DISPATCH_FALLBACK_ENABLED: ${{ vars.NATIONAL_DISPATCH_FALLBACK_ENABLED || 'false' }}
+          NATIONAL_TEST_AUTOCANCEL_ENABLED: ${{ vars.NATIONAL_TEST_AUTOCANCEL_ENABLED || 'false' }}
         run: node scripts/ipatinga-nfse/pending-check.js
   reconcile:
     needs: pending-check
