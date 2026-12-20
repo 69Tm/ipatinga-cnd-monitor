@@ -11,6 +11,7 @@ on:
         default: false
 concurrency:
   group: nfse-production-mutation
+  queue: max
   cancel-in-progress: false
 jobs:
   pending-check:
