@@ -6369,15 +6369,22 @@ function anexarPacoteCompletoCnds_(cndCheck, attachments) {
   if (new Set(certs.map(c => c.tipo)).size !== certs.length || new Set(certs.map(c => c.fileId)).size !== certs.length) {
     throw new Error('CERTIFICATE_PACKAGE_AMBIGUOUS');
   }
-  const blobs = certs.map(c => {
-    const file = DriveApp.getFileById(c.fileId);
-    const blob = file.getBlob();
-    const bytes = blob.getBytes();
-    const magic = bytes.slice(0, 5).map(b => String.fromCharCode((b + 256) % 256)).join('');
-    if (bytes.length < 5 || magic !== '%PDF-') throw new Error('CERTIFICATE_PDF_INVALID: ' + c.tipo);
-    return blob.setName(file.getName());
+  const loaded = [];
+  certs.forEach(c => {
+    try {
+      const file = DriveApp.getFileById(c.fileId);
+      const blob = file.getBlob();
+      const bytes = blob.getBytes();
+      const magic = bytes.slice(0, 5).map(b => String.fromCharCode((b + 256) % 256)).join('');
+      if (bytes.length < 5 || magic !== '%PDF-') throw new Error('CERTIFICATE_PDF_INVALID');
+      attachments.push(blob.setName(file.getName()));
+      loaded.push(c);
+    } catch (e) {
+      if (!cndCheck.pendencias) cndCheck.pendencias = [];
+      if (!cndCheck.pendencias.some(p => p.tipo === c.tipo)) cndCheck.pendencias.push({tipo: c.tipo, motivo: 'CERTIFICATE_FILE_UNAVAILABLE'});
+    }
   });
-  blobs.forEach(blob => attachments.push(blob));
+  cndCheck.cndsParaAnexo = loaded;
 }
 
 function documentosDaDemandaCompletos_(docs, nfseStr, quantidadeSolicitada) {
@@ -6798,7 +6805,7 @@ function processarDocumentosERascunhos_() {
           'Seguem anexos os documentos fiscais referentes aos serviços prestados:\n\n' +
           linhasNotas.join('\n\n') + '\n\n' +
           (cndCheck.cndsParaAnexo.length ? 'Certidões anexadas:\n' + cndCheck.cndsParaAnexo.map(c => '• ' + c.tipo + (c.status === 'ULTIMA_DISPONIVEL_NAO_VIGENTE' ? ' — última disponível, sem validade atual confirmada' : '')).join('\n') + '\n\n' : '') +
-          (cndCheck.pendencias && cndCheck.pendencias.length ? 'ATENÇÃO: certidões sem atualização disponível: ' + cndCheck.pendencias.map(p => p.tipo).join(', ') + '. Verificar validade antes do envio.\n\n' : '') +
+          (cndCheck.pendencias && cndCheck.pendencias.length ? 'ATENÇÃO: certidões pendentes: ' + cndCheck.pendencias.map(p => p.tipo + (cndCheck.cndsParaAnexo.some(c => c.tipo === p.tipo) ? ' (última disponível anexada)' : ' (não anexada)')).join(', ') + '. Verificar antes do envio.\n\n' : '') +
           'Atenciosamente,\n' +
           'DEXMED SERVIÇOS MÉDICOS LTDA\n' +
           'Dr. Túlio AS Siman — CRM-MG 76034';

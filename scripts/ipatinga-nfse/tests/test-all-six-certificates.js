@@ -23,7 +23,7 @@ let result = context.verificarPacoteCompletoCndsParaRascunho_(reference);
 const parsed = context.extrairItensDemandaHic_('Gentileza emitir: Plantões Médicos PS SUS no Mês 09/2026 R$ 7.700,00.\nProdução PS SUS R$ 1.560,00.\nFAVOR ENVIAR FALENCIA E FGTS');
 assert.strictEqual(parsed.itens.length, 2);
 assert.strictEqual(parsed.cndsExigidas.split(';').length, 2);
-assert.strictEqual(result.requiredAttachmentPolicy, 'ALL_SIX_CERTIFICATES');
+assert.strictEqual(result.requiredAttachmentPolicy, 'LATEST_AVAILABLE_WITH_WARNING');
 assert.deepStrictEqual(Array.from(result.exigidas), tipos);
 assert.strictEqual(result.cndsParaAnexo.length, 6);
 assert.strictEqual(result.todasValidas, true);
@@ -47,18 +47,20 @@ const attachments = [blob('nfse-1'), blob('nfse-2')];
 context.anexarPacoteCompletoCnds_({ todasValidas: true, cndsParaAnexo: certs }, attachments);
 assert.strictEqual(attachments.length, 8);
 
-for (const bad of [certs.slice(0, 5), certs.map(c => ({ ...c, fileId: 'same-file' }))]) {
-  assert.throws(() => context.anexarPacoteCompletoCnds_({ todasValidas: true, cndsParaAnexo: bad }, []), /ALL_SIX_CERTIFICATES_REQUIRED/);
-}
+assert.throws(() => context.anexarPacoteCompletoCnds_({ cndsParaAnexo: certs.map(c => ({ ...c, fileId: 'same-file' })) }, []), /CERTIFICATE_PACKAGE_AMBIGUOUS/);
 context.DriveApp = { getFileById: id => {
   if (id === 'file-5') throw new Error('DRIVE_UNAVAILABLE');
   return { getBlob: () => blob(id), getName: () => id + '.pdf' };
 } };
 const unchanged = [blob('nfse-1'), blob('nfse-2')];
-assert.throws(() => context.anexarPacoteCompletoCnds_({ todasValidas: true, cndsParaAnexo: certs }, unchanged), /DRIVE_UNAVAILABLE/);
-assert.strictEqual(unchanged.length, 2, 'nenhum pacote parcial deve ser anexado');
+const partial = { cndsParaAnexo: certs, pendencias: [] };
+context.anexarPacoteCompletoCnds_(partial, unchanged);
+assert.strictEqual(unchanged.length, 7);
+assert.strictEqual(partial.pendencias[0].motivo, 'CERTIFICATE_FILE_UNAVAILABLE');
 context.DriveApp = { getFileById: id => ({ getBlob: () => blob(id, '<html>error</html>'), getName: () => id + '.pdf' }) };
-assert.throws(() => context.anexarPacoteCompletoCnds_({ todasValidas: true, cndsParaAnexo: certs }, []), /CERTIFICATE_PDF_INVALID/);
+const invalid = { cndsParaAnexo: certs, pendencias: [] };
+context.anexarPacoteCompletoCnds_(invalid, []);
+assert.strictEqual(invalid.pendencias.length, 6);
 
 const docs = [{ itemIndex: '1', nfseNumero: '24' }, { itemIndex: '2', nfseNumero: '25' }];
 assert.strictEqual(context.documentosDaDemandaCompletos_(docs, '24; 25', 2), true);
