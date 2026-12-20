@@ -120,6 +120,7 @@ jobs:
           NFE_ALLOW_CONTROLLED_PRODUCTION_TEST: ${{ vars.NFE_ALLOW_CONTROLLED_PRODUCTION_TEST || 'false' }}
           NFE_ISSUE_KILL_SWITCH: ${{ vars.NFE_ISSUE_KILL_SWITCH || 'false' }}
           NATIONAL_PRODUCTION_WRITE_ENABLED: ${{ vars.NATIONAL_PRODUCTION_WRITE_ENABLED || 'false' }}
+          NATIONAL_TEST_AUTOCANCEL_ENABLED: ${{ vars.NATIONAL_TEST_AUTOCANCEL_ENABLED || 'false' }}
           INPUT_OPERATION: ${{ github.event.inputs.operation }}
           INPUT_SYNC_MODE: ${{ github.event.inputs.sync_mode }}
           INPUT_ENVIRONMENT: ${{ github.event.inputs.environment }}

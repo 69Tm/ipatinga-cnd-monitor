@@ -13,6 +13,7 @@ const { stageCisurgMirror } = require('./cisurg-mirror-stage');
 const { issueNfse, reconcileRps, reconcileNationalDps, probeProviderHealth, runAutoRecoveryBatch } = require('./issue');
 const { fetchOfficialNfseDocument, fetchNationalOfficialDocument } = require('./documents');
 const { archiveAfterNationalIssue } = require('./national-postissue');
+const { guardTestAutoCancelConfiguration } = require('./national-test-autocancel');
 const { runHistoricalAnalysis } = require('./patterns');
 const { loadLedger, RPS_STATUS } = require('./ledger');
 
@@ -315,6 +316,7 @@ async function main() {
       if (!requestId) {
         throw new Error('REQUEST_ID_REQUIRED: Emissao requer parâmetro request_id.');
       }
+      await guardTestAutoCancelConfiguration({requestId,environment,dryRun});
       summary = await issueNfse({
         requestId,
         itemIndex,
