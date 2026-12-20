@@ -6294,7 +6294,12 @@ function verificarCndsSolicitadasParaDemanda_(cndsExigidasStr, dataDemanda, opti
                                 (situacao.ausentes || []).find(c => c.tipo === tipo);
 
     const itemParaRenovar = cndVencidaOuAusente || { tipo: tipo };
-    const resRenovacao = renovarCndsVencidasAutomaticamente_(cnpj, [itemParaRenovar]);
+    let resRenovacao;
+    try {
+      resRenovacao = renovarCndsVencidasAutomaticamente_(cnpj, [itemParaRenovar]);
+    } catch (eRenovacao) {
+      resRenovacao = [{ success: false, reason: 'FALHA_RENOVACAO' }];
+    }
     renewalsCount++;
 
     const resultado = resRenovacao && resRenovacao[0];
@@ -6342,26 +6347,44 @@ function verificarPacoteCompletoCndsParaRascunho_(dataReferencia) {
   const result = verificarCndsSolicitadasParaDemanda_(tipos.join('; '), dataReferencia || new Date(), {
     allowRenewals: props.getProperty('NFE_CND_RENEWAL_AUTHORIZED') === 'true'
   });
-  result.requiredAttachmentPolicy = 'ALL_SIX_CERTIFICATES';
+  // Quando a renovação não estiver disponível, reutiliza a emissão mais recente
+  // registrada para a mesma empresa e tipo, sem apresentá-la como vigente.
+  if (result.pendencias.length) {
+    const historico = carregarHistoricoCndsPlanilha_('31.302.407/0001-05');
+    const limite = inicioDoDia_(dataReferencia || new Date()).getTime();
+    result.pendencias.forEach(p => {
+      const candidatos = historico.filter(c => c.tipo === p.tipo && c.fileId && c.emissao &&
+        !isNaN(new Date(c.emissao).getTime()) && inicioDoDia_(new Date(c.emissao)).getTime() <= limite)
+        .sort((a, b) => new Date(b.emissao).getTime() - new Date(a.emissao).getTime() || b.rowNumber - a.rowNumber);
+      if (candidatos.length) result.cndsParaAnexo.push(Object.assign({}, candidatos[0], { status: 'ULTIMA_DISPONIVEL_NAO_VIGENTE' }));
+    });
+  }
+  result.requiredAttachmentPolicy = 'LATEST_AVAILABLE_WITH_WARNING';
   result.providerRenewalPolicy = 'VALIDITY_AWARE_MINIMUM_CALLS';
   return result;
 }
 
 function anexarPacoteCompletoCnds_(cndCheck, attachments) {
   const certs = cndCheck.cndsParaAnexo || [];
-  if (!cndCheck.todasValidas || certs.length !== 6 ||
-      new Set(certs.map(c => c.tipo)).size !== 6 || new Set(certs.map(c => c.fileId)).size !== 6) {
-    throw new Error('ALL_SIX_CERTIFICATES_REQUIRED');
+  if (new Set(certs.map(c => c.tipo)).size !== certs.length || new Set(certs.map(c => c.fileId)).size !== certs.length) {
+    throw new Error('CERTIFICATE_PACKAGE_AMBIGUOUS');
   }
-  const blobs = certs.map(c => {
-    const file = DriveApp.getFileById(c.fileId);
-    const blob = file.getBlob();
-    const bytes = blob.getBytes();
-    const magic = bytes.slice(0, 5).map(b => String.fromCharCode((b + 256) % 256)).join('');
-    if (bytes.length < 5 || magic !== '%PDF-') throw new Error('CERTIFICATE_PDF_INVALID: ' + c.tipo);
-    return blob.setName(file.getName());
+  const loaded = [];
+  certs.forEach(c => {
+    try {
+      const file = DriveApp.getFileById(c.fileId);
+      const blob = file.getBlob();
+      const bytes = blob.getBytes();
+      const magic = bytes.slice(0, 5).map(b => String.fromCharCode((b + 256) % 256)).join('');
+      if (bytes.length < 5 || magic !== '%PDF-') throw new Error('CERTIFICATE_PDF_INVALID');
+      attachments.push(blob.setName(file.getName()));
+      loaded.push(c);
+    } catch (e) {
+      if (!cndCheck.pendencias) cndCheck.pendencias = [];
+      if (!cndCheck.pendencias.some(p => p.tipo === c.tipo)) cndCheck.pendencias.push({tipo: c.tipo, motivo: 'CERTIFICATE_FILE_UNAVAILABLE'});
+    }
   });
-  blobs.forEach(blob => attachments.push(blob));
+  cndCheck.cndsParaAnexo = loaded;
 }
 
 function documentosDaDemandaCompletos_(docs, nfseStr, quantidadeSolicitada) {
@@ -6636,12 +6659,8 @@ function processarDocumentosERascunhos_() {
     sheetDemandas.getRange(rowNum, colUpdated + 1).setValue(new Date().toISOString());
     pipelineState = 'DOCUMENTS_READY';
 
-    // Política global: seis certidões vigentes na preparação do rascunho.
+    // Renova quando possível; caso contrário, anexa a última versão disponível.
     const cndCheck = verificarPacoteCompletoCndsParaRascunho_();
-    if (!cndCheck.todasValidas) {
-      sheetDemandas.getRange(rowNum, colErro + 1).setValue('CND_PENDING: ' + cndCheck.pendencias.map(p => p.tipo).join(', '));
-      continue;
-    }
 
     try {
       anexarPacoteCompletoCnds_(cndCheck, attachments);
@@ -6785,7 +6804,8 @@ function processarDocumentosERascunhos_() {
         const body = warning + 'Prezados,\n\n' +
           'Seguem anexos os documentos fiscais referentes aos serviços prestados:\n\n' +
           linhasNotas.join('\n\n') + '\n\n' +
-          (cndCheck.cndsParaAnexo.length ? 'Certidões anexadas:\n' + cndCheck.cndsParaAnexo.map(c => '• ' + c.tipo).join('\n') + '\n\n' : '') +
+          (cndCheck.cndsParaAnexo.length ? 'Certidões anexadas:\n' + cndCheck.cndsParaAnexo.map(c => '• ' + c.tipo + (c.status === 'ULTIMA_DISPONIVEL_NAO_VIGENTE' ? ' — última disponível, sem validade atual confirmada' : '')).join('\n') + '\n\n' : '') +
+          (cndCheck.pendencias && cndCheck.pendencias.length ? 'ATENÇÃO: certidões pendentes: ' + cndCheck.pendencias.map(p => p.tipo + (cndCheck.cndsParaAnexo.some(c => c.tipo === p.tipo) ? ' (última disponível anexada)' : ' (não anexada)')).join(', ') + '. Verificar antes do envio.\n\n' : '') +
           'Atenciosamente,\n' +
           'DEXMED SERVIÇOS MÉDICOS LTDA\n' +
           'Dr. Túlio AS Siman — CRM-MG 76034';
