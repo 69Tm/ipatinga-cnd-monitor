@@ -15,8 +15,8 @@ async function run(){
  registry[1][1]='attacker@example.com';await assert.rejects(()=>cancelTestInvoiceIfRequired(input,deps),/AUTOCANCEL_TEST_IDENTITY_INVALID/);registry[1][1]='saudesemg@gmail.com';
  events[1][2]='other';await assert.rejects(()=>cancelTestInvoiceIfRequired(input,deps),/AUTOCANCEL_EVENT_IDENTITY_INVALID/);
  let archived=false;const result=await archiveAfterNationalIssue({summary:{status:'ISSUED',provider:'NATIONAL_ISSUER'},operation:'issue',environment:'production',requestId:id,itemIndex:1,certData:{},dryRun:false},{testAutocancelEnabled:true,cancelTestInvoiceIfRequired:async()=>{throw Error('pending')},fetchNationalOfficialDocument:async()=>{archived=true}});
- assert.strictEqual(result,'AUTOCANCEL_PENDING');assert.strictEqual(archived,false);
- console.log('✓ test cancellation is scoped, reconciled and blocks archiving until confirmed');
+ assert.strictEqual(result,'DOCUMENT_PENDING');assert.strictEqual(archived,true);
+ console.log('✓ test cancellation is scoped, reconciled and keeps archiving independent from cancellation');
 }
 module.exports={run};
 if (require.main === module) run().catch(e => { console.error(e); process.exitCode=1; });

@@ -10,7 +10,7 @@ async function archiveAfterNationalIssue({ summary, operation, environment, requ
     try {
       const cancel = dependencies.cancelTestInvoiceIfRequired || cancelTestInvoiceIfRequired;
       await cancel({requestId,itemIndex,environment,certData}, dependencies);
-    } catch (_) { return 'AUTOCANCEL_PENDING'; }
+    } catch (_) { /* a fila independente retoma o cancelamento */ }
   }
   try {
     const result = await (dependencies.fetchNationalOfficialDocument || fetchNationalOfficialDocument)({

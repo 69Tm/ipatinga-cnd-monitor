@@ -71,3 +71,12 @@ test('não retoma quando a proteção de cancelamento de teste falha', async () 
     guardTestAutoCancelConfiguration:async()=>{throw Error('disabled')},issueNfse:()=>assert.fail('não emitir sem proteção')});
   assert.equal(result.correctionAttempts,0);assert.equal(result.correctionUnresolved,1);
 });
+
+test('falha no cancelamento não impede arquivamento e continua na fila separada', async () => {
+  const key='1'.repeat(50),id='1a290aebfdd860d5';
+  const e={...entry('production',id,'ISSUED'),provider:'NATIONAL_ISSUER',nfse_numero:'3',nfse_chave:key};
+  const th=['message_id','sender','created_at','policy'],eh=['environment','access_key','request_id','item_index','event_type','status','updated_at','event_id'];
+  const read=async (_id,range)=>range.includes('Ledger')?[ledgerHeaders,ledgerHeaders.map(h=>e[h]||'')]:range.includes('Testes')?[th,[id,'saudesemg@gmail.com','','AUTO_CANCEL_AFTER_ISSUE_V1']]:range.includes('Eventos')?[eh]:[DOC_HEADERS];
+  let archived=0;const result=await recoverNationalPending({certData:{}},{readSheetValues:read,testAutocancelEnabled:true,cancelTestInvoiceIfRequired:async()=>{throw Error('unavailable')},archiveAfterNationalIssue:async()=>{archived++;return 'ARCHIVED_PENDING_STATUS'}});
+  assert.equal(result.testCancellationPending,1);assert.equal(archived,1);assert.equal(result.documentsPending,0);
+});
