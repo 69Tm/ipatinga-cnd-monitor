@@ -48,6 +48,7 @@ async function run() {
     await require('./test-test-sender-routing');
     await require('./test-test-autocancel').run();
     await require('./test-fms-prepare');
+    await require('./test-dispatch-fallback').run();
     await require('./test-gmail-api-adapter');
     console.log('\n🎉 TODOS OS TESTES PASSARAM COM SUCESSO! ✅\n');
   } catch (err) {

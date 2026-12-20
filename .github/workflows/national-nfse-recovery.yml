@@ -25,6 +25,7 @@ jobs:
           NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
           NATIONAL_STATUS_FINALIZATION_ENABLED: ${{ vars.NATIONAL_STATUS_FINALIZATION_ENABLED || 'false' }}
           NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED: ${{ vars.NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED || 'false' }}
+          NATIONAL_DISPATCH_FALLBACK_ENABLED: ${{ vars.NATIONAL_DISPATCH_FALLBACK_ENABLED || 'false' }}
         run: node scripts/ipatinga-nfse/pending-check.js
   reconcile:
     needs: pending-check
@@ -45,7 +46,9 @@ jobs:
         working-directory: scripts/ipatinga-nfse
       - run: node tests/test-test-autocancel.js
         working-directory: scripts/ipatinga-nfse
-      - name: Consultar e reconciliar sem reenviar DPS
+      - run: node tests/test-dispatch-fallback.js
+        working-directory: scripts/ipatinga-nfse
+      - name: Recuperar demandas e reconciliar com idempotência
         working-directory: scripts/ipatinga-nfse
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -62,4 +65,5 @@ jobs:
           NATIONAL_TEST_AUTOCANCEL_ENABLED: ${{ vars.NATIONAL_TEST_AUTOCANCEL_ENABLED || 'false' }}
           NATIONAL_STATUS_FINALIZATION_ENABLED: ${{ vars.NATIONAL_STATUS_FINALIZATION_ENABLED || 'false' }}
           NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED: ${{ vars.NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED || 'false' }}
+          NATIONAL_DISPATCH_FALLBACK_ENABLED: ${{ vars.NATIONAL_DISPATCH_FALLBACK_ENABLED || 'false' }}
         run: node national-auto-recovery.js
