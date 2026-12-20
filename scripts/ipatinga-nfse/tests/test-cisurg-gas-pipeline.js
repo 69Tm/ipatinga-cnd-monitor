@@ -4,9 +4,10 @@ const source=fs.readFileSync(path.join(__dirname,'../../../apps-script/Codigo_v3
 const context=vm.createContext({console}); vm.runInContext(source,context);
 const id='1234567890abcdef', bytes=Buffer.from('%PDF-fake'), sha=crypto.createHash('sha256').update(bytes).digest('hex');
 let enabled=true, dispatches=0, driveWrites=0, rows=[Array(16).fill('')], staged=[];
-const pattern=Array(16).fill('');pattern[0]='CISURG_PLANTAO_PRESENCIAL';pattern[3]='50.098.089/0001-49';pattern[15]='VALIDADO';
+const patternHeaders=Array(24).fill('');patternHeaders[0]='ID Padrão';patternHeaders[3]='CNPJ Tomador';patternHeaders[23]='Status';
+const pattern=Array(24).fill('');pattern[0]='CISURG_PLANTAO_PRESENCIAL';pattern[3]='50.098.089/0001-49';pattern[15]='Campos variáveis';pattern[23]='VALIDADO_COM_UM_EXEMPLO';
 function sheet(data) { return {getDataRange:()=>({getValues:()=>data}),getRange:(r,c,n=1,m=1)=>({getValues:()=>[data[r-1].slice(c-1,c-1+m)],setValue:v=>{data[r-1][c-1]=v;},setValues:vs=>{vs[0].forEach((v,i)=>data[r-1][c-1+i]=v);}})}; }
-const demand=sheet(rows), patterns=sheet([[],pattern]);
+const demand=sheet(rows), patterns=sheet([patternHeaders,pattern]);
 context.PropertiesService={getScriptProperties:()=>({getProperty:()=>enabled?'true':'false'})};
 context.abrirPlanilhaNfse_=()=>({getSheetByName:n=>n==='Padrões de Emissão'?patterns:n==='Espelhos CISURG'&&staged.length?sheet(staged):null});
 context.garantirSchemaDemandas_=()=>demand;
