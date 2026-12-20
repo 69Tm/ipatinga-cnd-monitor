@@ -6823,11 +6823,12 @@ function processarDocumentosERascunhos_() {
         const warning = (isNotaCancelada || national.status === 'CANCELLED' || nationalCancelledDoc) ?
           'ATENÇÃO: NFS-e CANCELADA. Documento sem validade para cobrança.\n\n' :
           (isTest ? 'TESTE: cancelamento automático solicitado. Não utilizar para cobrança.\n\n' : '');
+        const listaCertidoes = cndCheck.cndsParaAnexo.length ? 'Certidões anexadas:\n' + cndCheck.cndsParaAnexo.map(c => '• ' + c.tipo).join('\n') + '\n\n' : '';
+        const avisoCertidoes = cndCheck.pendencias && cndCheck.pendencias.length ? 'ATENÇÃO: há certidões pendentes de atualização ou anexo. Verificar antes do envio.\n\n' : '';
         const body = warning + 'Prezados,\n\n' +
           'Seguem anexos os documentos fiscais referentes aos serviços prestados:\n\n' +
           linhasNotas.join('\n\n') + '\n\n' +
-          (cndCheck.cndsParaAnexo.length ? 'Certidões anexadas:\n' + cndCheck.cndsParaAnexo.map(c => '• ' + c.tipo + (c.status === 'ULTIMA_DISPONIVEL_NAO_VIGENTE' ? ' — última disponível, sem validade atual confirmada' : '')).join('\n') + '\n\n' : '') +
-          (cndCheck.pendencias && cndCheck.pendencias.length ? 'ATENÇÃO: certidões pendentes: ' + cndCheck.pendencias.map(p => p.tipo + (cndCheck.cndsParaAnexo.some(c => c.tipo === p.tipo) ? ' (última disponível anexada)' : ' (não anexada)')).join(', ') + '. Verificar antes do envio.\n\n' : '') +
+          listaCertidoes + avisoCertidoes +
           'Atenciosamente,\n' +
           'DEXMED SERVIÇOS MÉDICOS LTDA\n' +
           'Dr. Túlio AS Siman — CRM-MG 76034';
@@ -6875,6 +6876,8 @@ function processarDocumentosERascunhos_() {
             if (candBody.includes('Chave de Acesso: N/A')) matches = false;
             if (!linhasNotas.every(linha => candBody.includes(linha))) matches = false;
             if (!cndCheck.cndsParaAnexo.every(c => candBody.includes(c.tipo))) matches = false;
+            if (listaCertidoes && !candBody.includes(listaCertidoes)) matches = false;
+            if (avisoCertidoes && !candBody.includes(avisoCertidoes)) matches = false;
 
             // Invalida dados obsoletos para a NFS-e 19
             if (matchingDocs.some(d => d.nfseNumero === '19')) {
