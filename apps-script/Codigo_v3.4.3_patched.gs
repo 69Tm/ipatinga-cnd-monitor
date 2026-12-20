@@ -5167,8 +5167,14 @@ function processarSolicitacoesFiscaisGmail_() {
     { query: 'from:servicosmedicos@hic.org.br newer_than:2d', cutoff: cutoffInstitutionalMs, isE2e: false },
     { query: 'from:hic.org.br "nota fiscal" newer_than:2d', cutoff: cutoffInstitutionalMs, isE2e: false },
     { query: 'from:adm@cisurgmp.mg.gov.br newer_than:2d', cutoff: cutoffInstitutionalMs, isE2e: false },
-    { query: 'from:cisurgmp.mg.gov.br "nota fiscal" newer_than:2d', cutoff: cutoffInstitutionalMs, isE2e: false }
+    { query: 'from:cisurgmp.mg.gov.br "nota fiscal" newer_than:2d', cutoff: cutoffInstitutionalMs, isE2e: false },
+    { query: 'from:licitacao.fmssje@gmail.com newer_than:2d', cutoff: cutoffInstitutionalMs, isE2e: false }
   ];
+
+  // Apenas quando a rotina de cancelamento de testes estiver instalada e ativada.
+  if (props.getProperty('NFE_SAUDESE_TEST_ENABLED') === 'true') {
+    queries.push({ query:'from:saudesemg@gmail.com newer_than:2d', cutoff:cutoffInstitutionalMs, isE2e:true });
+  }
 
   if (testDryRunEnabled) {
     queries.push({ query: 'subject:"[NFE-E2E-DRYRUN]" newer_than:1d', cutoff: cutoffE2eMs, isE2e: true });
@@ -5278,6 +5284,34 @@ function classificarAcaoMensagemNf_(message) {
   return 'OUTRO';
 }
 
+// Identifica o destinatário pelo conteúdo explícito; nenhuma suposição de HIC.
+function identificarTomadorTesteFiscal_(message) {
+  const text = normalizarTextoBusca_((message.getSubject() || '') + ' ' + (message.getPlainBody() || ''));
+  const matches = [];
+  if (/\bcisurg\b/.test(text)) matches.push('CISURG');
+  if (/\bhic\b|hospital imaculada conceicao|associacao de caridade nossa senhora do carmo/.test(text)) matches.push('HIC');
+  if (/sao joao evangelista|fundacao municipal de saude de sao joao/.test(text)) matches.push('FMS_SAO_JOAO');
+  return matches.length === 1 ? matches[0] : '';
+}
+
+function extrairDemandaTextoExplicito_(message, tomador) {
+  const fail = reason => ({status:'REVISAO_MANUAL',reason:reason,itens:[]});
+  const body = String(message.getPlainBody() || '');
+  const competencias = [...body.matchAll(/\b(?:compet[eê]ncia|m[eê]s)\s*[:\-]?\s*\*{0,2}(0[1-9]|1[0-2])\/(20\d{2})\b/gi)];
+  const valores = [...body.matchAll(/R\$\s*((?:\d{1,3}(?:\.\d{3})*|\d+),\d{2})(?!\d)/gi)];
+  const descricoes = [...body.matchAll(/^(?:descri[cç][aã]o(?:\s+do\s+servi[cç]o)?|descritivo)\s*:\s*(.+)$/gim)];
+  if (competencias.length !== 1 || valores.length !== 1 || descricoes.length > 1) return fail('TEXTO_FISCAL_AMBIGUO');
+  const valor = parseMoeda_(valores[0][1]);
+  let descricao = descricoes.length ? String(descricoes[0][1] || '').trim() : '';
+  // Usa apenas os fatos explícitos no corpo, sem inventar horas ou valores parciais.
+  if (!descricao && tomador === 'CISURG' && /plant[aã]o\s+m[eé]dico\s+presencial/i.test(body)) descricao = 'Plantão médico presencial CISURG, competência ' + competencias[0][1] + '/' + competencias[0][2] + '.';
+  if (!descricao && tomador === 'FMS_SAO_JOAO' && /servi[cç]os?\s+m[eé]dicos?/i.test(body)) descricao = 'Prestação de serviços médicos, competência ' + competencias[0][1] + '/' + competencias[0][2] + '.';
+  if (!Number.isFinite(valor) || valor <= 0 || descricao.length < 15 || descricao.length > 1500 || /^[=+@\-]/.test(descricao)) return fail('TEXTO_FISCAL_INVALIDO');
+  if (tomador === 'CISURG' && !/plant[aã]o|servi[cç]os? m[eé]dicos?/i.test(descricao)) return fail('CISURG_DESCRICAO_INSUFICIENTE');
+  const categoria = tomador === 'CISURG' ? 'CISURG — Plantão médico presencial' : 'FMS São João Evangelista — Serviços médicos';
+  return {competencia:competencias[0][1]+'/'+competencias[0][2],itens:[{categoria:categoria,valorStr:formatarMoedaSimples_(valor),descricao:descricao}],cndsExigidas:''};
+}
+
 function validarRemetenteFiscal_(message) {
   const fromHeader = String(message.getFrom() || '');
   const fromEmail = extrairPrimeiroEmail_(fromHeader);
@@ -5290,6 +5324,19 @@ function validarRemetenteFiscal_(message) {
   const testProdEnabled = props.getProperty('NFE_EMAIL_E2E_PRODUCTION_ENABLED') === 'true';
 
   const allowedSenderProp = (props.getProperty('NFE_EMAIL_E2E_ALLOWED_SENDER') || '').toLowerCase().trim();
+
+  // Conta dedicada a testes reais: autenticação alinhada e tomador inequívoco.
+  // A flag só é habilitada junto com a rotina de cancelamento pós-emissão.
+  if (fromEmail === 'saudesemg@gmail.com' && props.getProperty('NFE_SAUDESE_TEST_ENABLED') === 'true') {
+    const auth = analisarAutenticacaoMensagem_(message, fromDomain);
+    const aligned = (auth.dmarc === 'pass' && auth.dmarcDomain && dominiosAlinhadosRelaxados_(fromDomain, auth.dmarcDomain)) || auth.dkimPassAligned || auth.spfPassAligned;
+    if (auth.dmarc === 'fail' || !aligned) return {valid:false,reason:'TEST_SENDER_AUTHENTICATION_FAILED'};
+    const tomador = identificarTomadorTesteFiscal_(message);
+    if (!tomador) return {valid:false,reason:'TEST_RECIPIENT_AMBIGUOUS'};
+    return {valid:true,isE2eTest:true,isAutoCancelTest:!subject.startsWith('[NFE-E2E-DRYRUN]'),dryRun:subject.startsWith('[NFE-E2E-DRYRUN]'),tomador:tomador,reason:'AUTHENTICATED_TEST_SENDER'};
+  }
+
+  if (fromEmail === 'saudesemg@gmail.com') return {valid:false,reason:'TEST_AUTOCANCEL_NOT_ENABLED'};
 
   // Validação segura de remetente próprio para testes E2E (Anti-Spoofing Estrito)
   if (testDryRunEnabled && subject.startsWith('[NFE-E2E-DRYRUN]')) {
@@ -5312,8 +5359,9 @@ function validarRemetenteFiscal_(message) {
   const isHic = fromDomain === 'hic.org.br' || fromEmail === 'servicosmedicos@hic.org.br';
   const isCisurg = fromDomain === 'cisurgmp.mg.gov.br' || fromEmail === 'adm@cisurgmp.mg.gov.br' || fromEmail === 'samu192cisurg@gmail.com';
   const isSaudeSe = fromEmail === 'saudesemg@gmail.com';
+  const isFms = fromEmail === 'licitacao.fmssje@gmail.com';
 
-  if (!isHic && !isCisurg && !isSaudeSe) {
+  if (!isHic && !isCisurg && !isSaudeSe && !isFms) {
     return { valid: false, reason: 'UNTRUSTED_SENDER: ' + fromEmail };
   }
 
@@ -5329,7 +5377,7 @@ function validarRemetenteFiscal_(message) {
     return { valid: false, reason: 'AUTHENTICATION_INCONCLUSIVE_SPOOF_PROTECTION' };
   }
 
-  const tomadorNome = isHic ? 'HIC' : (isCisurg ? 'CISURG' : 'TOMADOR_HOMOLOGADO');
+  const tomadorNome = isHic ? 'HIC' : (isCisurg ? 'CISURG' : (isFms ? 'FMS_SAO_JOAO' : 'TOMADOR_HOMOLOGADO'));
   return { valid: true, isE2eTest: false, dryRun: false, tomador: tomadorNome, reason: 'AUTHENTICATED_SENDER' };
 }
 
@@ -5397,6 +5445,11 @@ function extrairItensDemandaHic_(bodyText) {
 }
 
 function extrairDemandaCisurg_(message) {
+  // Sem PDF, exige descrição completa, um único valor e competência explícita.
+  if (typeof message.getAttachments === 'function') {
+    const attachments = message.getAttachments({includeInlineImages:false});
+    if (attachments.length === 0) return extrairDemandaTextoExplicito_(message, 'CISURG');
+  }
   const review = reason => ({ status: 'REVISAO_MANUAL', reason: reason, itens: [] });
   const pending = () => ({ status: 'PREPARING', itens: [] });
   if (PropertiesService.getScriptProperties().getProperty('NFE_CISURG_PDF_ENABLED') !== 'true') return review('CISURG_PDF_DISABLED');
@@ -5531,6 +5584,20 @@ function registrarDemandaNaPlanilha_(args) {
   return { rowIndex: sheet.getLastRow(), alreadyExists: false, currentStatus: args.status, pipelineState: args.estadoPipeline };
 }
 
+// Registro separado, gravado antes do dispatch. O cancelamento só considera
+// IDs autenticados e registrados aqui; a aba Demandas mantém sua idempotência.
+function registrarTesteCancelamento_(id) {
+  const ss = abrirPlanilhaNfse_();
+  const sheet = ss.getSheetByName('Testes NFS-e');
+  if (!sheet) throw new Error('TEST_AUTOCANCEL_REGISTRY_MISSING');
+  const data = sheet.getDataRange().getValues();
+  const headers = ['message_id','sender','created_at','policy'];
+  if (!data.length || headers.some((h,i)=>data[0][i]!==h)) throw new Error('TEST_AUTOCANCEL_REGISTRY_INVALID');
+  const matches = data.slice(1).filter(r => String(r[0] || '') === id);
+  if (matches.length > 1 || (matches.length === 1 && (matches[0][1] !== 'saudesemg@gmail.com' || matches[0][3] !== 'AUTO_CANCEL_AFTER_ISSUE_V1'))) throw new Error('TEST_AUTOCANCEL_REGISTRY_CONFLICT');
+  if (!matches.length) sheet.appendRow([id,'saudesemg@gmail.com',new Date().toISOString(),'AUTO_CANCEL_AFTER_ISSUE_V1']);
+}
+
 function processarSolicitacaoNfOperacional_(candidate) {
   const message = candidate && candidate.message;
   if (!message) return { ok: false, reason: 'sem_mensagem' };
@@ -5600,10 +5667,17 @@ function processarSolicitacaoNfOperacional_(candidate) {
       }
       return { ok: false, reason: 'CISURG_REVISAO_MANUAL' };
     }
+  } else if (senderCheck.tomador === 'FMS_SAO_JOAO') {
+    parsed = extrairDemandaTextoExplicito_(message, 'FMS_SAO_JOAO');
   } else {
     // HIC / Padrão
     const body = message.getPlainBody() || '';
     parsed = extrairItensDemandaHic_(body);
+  }
+
+  if (parsed.status === 'REVISAO_MANUAL') {
+    registrarDemandaNaPlanilha_({messageId:messageId, origem:message.getFrom() || '', status:'REVISAO_MANUAL', linkGmail:'https://mail.google.com/mail/u/0/#inbox/'+messageId, observacoes:parsed.reason || 'TEXTO_FISCAL_INVALIDO', estadoPipeline:'REVISAO_MANUAL', ambiente:'production'});
+    return {ok:false,reason:parsed.reason || 'TEXTO_FISCAL_INVALIDO'};
   }
 
   // Fail-closed: se competência não foi identificada no texto
@@ -5668,10 +5742,12 @@ function processarSolicitacaoNfOperacional_(candidate) {
     descricaoObrigatoria: descricoes,
     status: 'PENDENTE',
     linkGmail: 'https://mail.google.com/mail/u/0/#inbox/' + messageId,
-    observacoes: senderCheck.isE2eTest ? 'E2E_TEST_ISOLATED' : '',
+    observacoes: senderCheck.isAutoCancelTest ? 'AUTOCANCEL_TEST_V1' : (senderCheck.isE2eTest ? 'E2E_TEST_ISOLATED' : ''),
     estadoPipeline: 'READY_TO_DISPATCH',
     ambiente: env
   });
+
+  if (reg.alreadyExists && ['REVISAO_MANUAL','SUSPENDED'].includes(reg.currentStatus)) return {ok:false,reason:'DEMAND_IN_MANUAL_REVIEW',dispatched:false};
 
   // Idempotência estrita: se já existir e estiver em processamento ou finalizada, ZERO novo dispatch
   const nonRedispatchStatuses = ['DISPATCHED', 'WAITING_FISCAL', 'ISSUED', 'WAITING_SYNC', 'DOCUMENT_PENDING', 'DRY_RUN_SUCCESS', 'E2E_DRY_RUN_VALIDATED', 'CONCLUÍDA', 'COMPLETED_SENT', 'PROVIDER_PREFLIGHT_BLOCKED'];
@@ -5684,6 +5760,11 @@ function extrairItensDespachados_(observacoes) {
   if (!m) return [];
   return m[1].split(',').map(x => x.trim()).filter(Boolean);
 }
+
+  if (senderCheck.isAutoCancelTest) {
+    try { registrarTesteCancelamento_(messageId); }
+    catch (_) { return {ok:false,reason:'TEST_AUTOCANCEL_REGISTRY_FAILED',dispatched:false}; }
+  }
 
   // 5. Determina quais item_index precisam ser despachados (suporte a PARTIAL_DISPATCH)
   const totalItems = parsed.itens.length;
@@ -5728,7 +5809,7 @@ function extrairItensDespachados_(observacoes) {
   if (sheet && reg.rowIndex) {
     if (dispatchesSuccess === totalItems) {
       sheet.getRange(reg.rowIndex, 9).setValue('DISPATCHED');
-      sheet.getRange(reg.rowIndex, 12).setValue(senderCheck.isE2eTest ? 'E2E_TEST_ISOLATED' : 'DISPATCHED_ITEMS:[' + allDispatched.join(',') + ']');
+      sheet.getRange(reg.rowIndex, 12).setValue(senderCheck.isAutoCancelTest ? 'AUTOCANCEL_TEST_V1 DISPATCHED_ITEMS:[' + allDispatched.join(',') + ']' : (senderCheck.isE2eTest ? 'E2E_TEST_ISOLATED' : 'DISPATCHED_ITEMS:[' + allDispatched.join(',') + ']'));
       sheet.getRange(reg.rowIndex, 13).setValue('WAITING_FISCAL');
       sheet.getRange(reg.rowIndex, 14).setValue(new Date().toISOString());
       sheet.getRange(reg.rowIndex, 15).setValue('');

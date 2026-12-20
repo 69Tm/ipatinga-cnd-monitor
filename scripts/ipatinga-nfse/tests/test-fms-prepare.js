@@ -1,0 +1,8 @@
+'use strict';
+const assert=require('assert');const {demandRows,tomadorRows,patternRows,prepareDemand}=require('../prepare');
+const dr=[['Message ID','Período','Notas solicitadas','Valores','Descrição obrigatória','Status','NFS-e resultantes'],['fake-fms','08/2026','FMS São João Evangelista — Serviços médicos','10,00','Prestação de serviços médicos competência 08/2026','PENDENTE','']];
+const tr=[['CNPJ','Razão Social','Nome Curto','Logradouro','Número','Complemento','Bairro','Cód. Município','Município','UF','CEP'],['21.251.681/0001-30','FUNDACAO MUNICIPAL DE SAUDE DE SAO JOAO EVANGELISTA','FMS São João Evangelista','PRIMEIRO DE JUNHO','306','','CENTRO','3162807','São João Evangelista','MG','39705000']];
+const pr=[['ID Padrão'],['FMS_SAO_JOAO_SERVICOS_MEDICOS','FMS São João Evangelista — Serviços médicos','FUNDACAO MUNICIPAL DE SAUDE DE SAO JOAO EVANGELISTA','21.251.681/0001-30','FMS São João Evangelista — Serviços médicos','Serviços médicos {MM/AAAA} {VALOR} {BLOCO_BANCARIO}','04.03.01','403','São João Evangelista/MG','3162807','3131307','2','1','123011900']];
+const out=prepareDemand({requestId:'fake-fms',demandas:demandRows(dr),tomadores:tomadorRows(tr),patterns:patternRows(pr),paymentInstructions:'Banco exemplo'});
+assert.strictEqual(out.validationStatus,'READY_TO_ISSUE',JSON.stringify(out.blockingReasons));assert.strictEqual(out.candidates[0].cnpjTomador,'21251681000130');assert.strictEqual(out.candidates[0].codigoMunicipioPrestacao,'3162807');assert.ok(out.candidates[0].descricao.includes('Banco exemplo'));
+console.log('✓ FMS recipient and pattern prepare with historical fiscal fields');

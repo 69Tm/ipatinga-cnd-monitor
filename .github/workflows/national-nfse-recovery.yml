@@ -35,11 +35,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - run: sudo apt-get update && sudo apt-get install -y xmlsec1 libxml2-utils
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: scripts/ipatinga-nfse
       - run: node --test tests/test-national-auto-recovery.cjs
         working-directory: scripts/ipatinga-nfse
       - run: node --test tests/test-national-finalize-document.cjs
+        working-directory: scripts/ipatinga-nfse
+      - run: node tests/test-test-autocancel.js
         working-directory: scripts/ipatinga-nfse
       - name: Consultar e reconciliar sem reenviar DPS
         working-directory: scripts/ipatinga-nfse
@@ -50,6 +53,7 @@ jobs:
           NFE_CERT_PASSWORD: ${{ secrets.NFE_CERT_PASSWORD }}
           NATIONAL_DOCUMENT_CALLBACK_URL: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_URL }}
           NATIONAL_DOCUMENT_CALLBACK_SECRET: ${{ secrets.NATIONAL_DOCUMENT_CALLBACK_SECRET }}
-          NATIONAL_PRODUCTION_WRITE_ENABLED: 'false'
+          NATIONAL_PRODUCTION_WRITE_ENABLED: ${{ vars.NATIONAL_PRODUCTION_WRITE_ENABLED || 'false' }}
+          NATIONAL_TEST_AUTOCANCEL_ENABLED: ${{ vars.NATIONAL_TEST_AUTOCANCEL_ENABLED || 'false' }}
           NATIONAL_STATUS_FINALIZATION_ENABLED: ${{ vars.NATIONAL_STATUS_FINALIZATION_ENABLED || 'false' }}
         run: node national-auto-recovery.js

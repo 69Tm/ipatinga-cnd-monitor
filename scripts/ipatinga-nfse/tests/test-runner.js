@@ -45,6 +45,9 @@ async function run() {
     await require('./test-cisurg-mirror-parser');
     await require('./test-cisurg-mirror-stage').run();
     await require('./test-cisurg-gas-pipeline');
+    await require('./test-test-sender-routing');
+    await require('./test-test-autocancel').run();
+    await require('./test-fms-prepare');
     await require('./test-gmail-api-adapter');
     console.log('\n🎉 TODOS OS TESTES PASSARAM COM SUCESSO! ✅\n');
   } catch (err) {

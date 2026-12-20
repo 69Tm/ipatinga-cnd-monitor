@@ -1,0 +1,16 @@
+'use strict';
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const ctx=vm.createContext({console});vm.runInContext(fs.readFileSync(path.join(__dirname,'../../../apps-script/Codigo_v3.4.3_patched.gs'),'utf8'),ctx);
+const msg=(subject,body,auth='pass')=>({getSubject:()=>subject,getPlainBody:()=>body,getFrom:()=>'PSF <saudesemg@gmail.com>',getRawContent:()=>`Authentication-Results: mx.google.com; dmarc=${auth} header.from=gmail.com\r\n`});
+const a=msg('Solicitação CISURG','Competência: 11/2026\nValor: R$ 10,00\nDescrição do serviço: Plantão médico presencial CISURG');
+assert.strictEqual(ctx.identificarTomadorTesteFiscal_(a),'CISURG');
+assert.strictEqual(ctx.extrairDemandaTextoExplicito_(a,'CISURG').itens[0].valorStr,'10,00');
+assert.strictEqual(ctx.extrairDemandaTextoExplicito_(msg('CISURG','Solicito emissão referente à competência\r\n*11/2026*, no valor de *R$ 10,00*.\nPlantão médico presencial.'),'CISURG').competencia,'11/2026');
+assert.strictEqual(ctx.extrairDemandaTextoExplicito_(msg('CISURG','Competência: 11/2026\nValor: R$ 10,00\nValor: R$ 20,00\nDescrição: Plantão médico'),'CISURG').reason,'TEXTO_FISCAL_AMBIGUO');
+assert.strictEqual(ctx.identificarTomadorTesteFiscal_(msg('CISURG HIC','')),'');
+assert.strictEqual(ctx.identificarTomadorTesteFiscal_(msg('Fundação Municipal de Saúde de São João Evangelista','')),'FMS_SAO_JOAO');
+ctx.PropertiesService={getScriptProperties:()=>({getProperty:k=>k==='NFE_SAUDESE_TEST_ENABLED'?'true':null})};ctx.obterEmailEfetivo_=()=> 'tulio69tm@gmail.com';
+ctx.analisarAutenticacaoMensagem_=()=>({dmarc:'pass',dmarcDomain:'gmail.com'});
+let verified=ctx.validarRemetenteFiscal_(a);assert.strictEqual(verified.tomador,'CISURG');assert.strictEqual(verified.isAutoCancelTest,true);
+ctx.analisarAutenticacaoMensagem_=()=>({dmarc:'fail'});assert.strictEqual(ctx.validarRemetenteFiscal_(a).valid,false);
+console.log('✓ test sender authentication, recipient disambiguation and body parser');
