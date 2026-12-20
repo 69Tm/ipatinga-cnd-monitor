@@ -101,3 +101,13 @@ test('CLI falha com exit 1, saída sanitizada e nenhum output para credenciais a
     fs.rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('gate nacional inclui somente rejeição corrigível quando o recurso está ativo', async () => {
+  const h=['environment','request_id','item_index','dps_id','dps_numero','dps_serie','status','allocated_at','submitted_at','nfse_numero','nfse_chave','protocolo','attempt_count','last_attempt_at','provider_error_codes','provider_message','error','document_model','provider'];
+  const row=Array(19).fill('');row[0]='production';row[1]='1a290aebfdd860d5';row[2]='1';row[3]='DPS1';row[6]='REJECTED_CORRECTABLE';row[12]='2';row[13]=new Date(Date.now()-600000).toISOString();row[14]='E0008,E0314';row[18]='NATIONAL_ISSUER';
+  const dh=['request_id','item_index','rps_numero','nfse_numero','tipo','source','drive_file_id','sha256','status'];
+  const fetch=async url=>url.includes('/token') ? json({access_token:'unit-token'}) : json({values:decodeURIComponent(url).includes('Ledger NFS-e Nacional')?[h,row]:[dh]});
+  assert.equal(await run({...env,PENDING_CHECK_MODE:'national'},fetch,()=>{}),0);
+  assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED:'true'},fetch,()=>{}),1);
+  row[14]='E0008,E9999';assert.equal(await run({...env,PENDING_CHECK_MODE:'national',NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED:'true'},fetch,()=>{}),0);
+});

@@ -7,7 +7,8 @@ function parseNationalLedgerRows(rows) {
     rows[0][9] !== 'nfse_numero' || rows[0][10] !== 'nfse_chave' || rows[0][18] !== 'provider') throw Error('NATIONAL_SCHEMA_INVALID');
   if (rows.slice(1).some(r => !Array.isArray(r))) throw Error('NATIONAL_SCHEMA_INVALID');
   return rows.slice(1).filter(r => r.some(c => String(c || '').trim())).map(r => ({
-    environment:r[0], request_id:r[1], item_index:r[2], dps_id:r[3], status:r[6], nfse_numero:r[9], nfse_chave:r[10], provider:r[18]
+    environment:r[0], request_id:r[1], item_index:r[2], dps_id:r[3], status:r[6], nfse_numero:r[9], nfse_chave:r[10],
+    attempt_count:r[12], last_attempt_at:r[13], provider_error_codes:r[14], provider:r[18]
   }));
 }
 function planNationalWork(entries, docRows) {
@@ -35,4 +36,21 @@ function planNationalWork(entries, docRows) {
   }
   return result;
 }
-module.exports = { planNationalWork, parseNationalLedgerRows, DOC_HEADERS };
+// Apenas erros determinísticos cujo tratamento já existe na engine. Nunca
+// retomar timeouts, infraestrutura, fixtures ou erros fiscais desconhecidos.
+function planCorrectableRetries(entries, now = Date.now()) {
+  if (!Array.isArray(entries) || !Number.isFinite(now)) throw Error('NATIONAL_RETRY_PLAN_INVALID');
+  const allowed = new Set(['E0008','E0314','E0120']);
+  const production = entries.filter(e => String(e.environment || '').toLowerCase() === 'production');
+  return production.filter(e => {
+    if (e.status !== 'REJECTED_CORRECTABLE' || e.provider !== 'NATIONAL_ISSUER' || !/^[a-f0-9]{12,32}$/i.test(String(e.request_id || '')) ||
+        !/^[1-9]\d*$/.test(String(e.item_index || '')) || !e.dps_id) return false;
+    const attempts = Number(e.attempt_count), time = Date.parse(e.last_attempt_at || '');
+    const codes = String(e.provider_error_codes || '').split(',').map(x=>x.trim()).filter(Boolean);
+    if (!Number.isInteger(attempts) || attempts < 1 || attempts >= 5 || !Number.isFinite(time) || now - time < 180000 || now - time > 172800000 ||
+        !codes.length || codes.some(code => !allowed.has(code))) return false;
+    if (production.filter(x => x.request_id === e.request_id && String(x.item_index) === String(e.item_index)).length !== 1) throw Error('NATIONAL_RETRY_LEDGER_AMBIGUOUS');
+    return true;
+  }).slice(0, 3);
+}
+module.exports = { planNationalWork, parseNationalLedgerRows, planCorrectableRetries, DOC_HEADERS };

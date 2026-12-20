@@ -3,7 +3,7 @@
 // Gate REST sem dependências: falha de leitura nunca significa ledger vazio.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const { planNationalWork, parseNationalLedgerRows } = require('./national-work-plan');
+const { planNationalWork, parseNationalLedgerRows, planCorrectableRetries } = require('./national-work-plan');
 
 const ELIGIBLE = new Set(['PROVIDER_INFRA_UNAVAILABLE', 'SUBMITTED_ASYNC_PROCESSING', 'UNKNOWN_AFTER_TIMEOUT']);
 const HEADERS = ['environment', 'request_id', 'item_index', 'rps_numero', 'rps_serie', 'rps_tipo', 'status'];
@@ -84,7 +84,7 @@ async function checkPending(env = process.env, fetchImpl = fetch) {
     { headers: { Authorization: 'Bearer ' + token.access_token } }, 'GOOGLE_SHEETS');
   const entries = parseNationalLedgerRows(rows);
   const plan = planNationalWork(entries, docs && docs.values);
-  return plan.reconcile.length + plan.archive.length + (env.NATIONAL_STATUS_FINALIZATION_ENABLED === 'true' ? plan.verify.length : 0);
+  return plan.reconcile.length + plan.archive.length + (env.NATIONAL_STATUS_FINALIZATION_ENABLED === 'true' ? plan.verify.length : 0) + (env.NATIONAL_AUTO_CORRECTABLE_RETRY_ENABLED === 'true' ? planCorrectableRetries(entries).length : 0);
 }
 
 async function run(env = process.env, fetchImpl = fetch, write = fs.appendFileSync) {

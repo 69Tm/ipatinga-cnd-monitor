@@ -46,3 +46,28 @@ test('repete arquivamento pendente sem reenviar DPS', async () => {
     reconcileNationalDps: () => assert.fail('não reconcilia DPS já emitida'), submit: () => assert.fail('não emitir') });
   assert.equal(calls, 1); assert.equal(result.archiveRetries, 1); assert.equal(result.documentsPending, 0);
 });
+
+test('retoma somente rejeições conhecidas e recentes, nunca timeout ou erro desconhecido', async () => {
+  const now=Date.parse('2026-12-20T12:00:00Z');
+  const make=(id,status,codes,attempts='1')=>({...entry('production',id,status),provider:'NATIONAL_ISSUER',provider_error_codes:codes,attempt_count:attempts,last_attempt_at:'2026-12-20T11:50:00Z'});
+  const a=make('1a290aebfdd860d5','REJECTED_CORRECTABLE','E0008,E0314');
+  const unknown=make('1a290aebfdd860d6','REJECTED_CORRECTABLE','E0008,E9999');
+  const limit=make('1a290aebfdd860d7','REJECTED_CORRECTABLE','E0120','5');
+  const timeout=make('1a290aebfdd860d8','UNKNOWN_AFTER_TIMEOUT','');
+  const calls=[];
+  const result=await recoverNationalPending({certData:{}},{retryEnabled:true,now,readSheetValues:mockRead([a,unknown,limit,timeout]),
+    guardTestAutoCancelConfiguration:async x=>calls.push('guard:'+x.requestId),
+    issueNfse:async x=>{calls.push('issue:'+x.requestId);return {status:'ISSUED',provider:'NATIONAL_ISSUER'}},
+    archiveAfterNationalIssue:async()=>{calls.push('archive');return 'ARCHIVED_PENDING_STATUS'},
+    reconcileNationalDps:async x=>{calls.push('reconcile:'+x.requestId);return {status:'DPS_NOT_FOUND_CONFIRMED'}}});
+  assert.deepEqual(calls,['guard:'+a.request_id,'issue:'+a.request_id,'archive','reconcile:'+timeout.request_id]);
+  assert.equal(result.correctionAttempts,1);assert.equal(result.issued,1);assert.equal(result.unresolved,1);
+});
+
+test('não retoma quando a proteção de cancelamento de teste falha', async () => {
+  const now=Date.parse('2026-12-20T12:00:00Z');
+  const a={...entry('production','1a290aebfdd860d5','REJECTED_CORRECTABLE'),provider:'NATIONAL_ISSUER',provider_error_codes:'E0120',attempt_count:'1',last_attempt_at:'2026-12-20T11:50:00Z'};
+  const result=await recoverNationalPending({certData:{}},{retryEnabled:true,now,readSheetValues:mockRead([a]),
+    guardTestAutoCancelConfiguration:async()=>{throw Error('disabled')},issueNfse:()=>assert.fail('não emitir sem proteção')});
+  assert.equal(result.correctionAttempts,0);assert.equal(result.correctionUnresolved,1);
+});
