@@ -5410,11 +5410,18 @@ function extrairDemandaCisurg_(message) {
   if (existing.length && !['CISURG_PARSE_PENDING','PENDENTE'].includes(String(existing[0].row[8] || ''))) return review('CISURG_DEMAND_NOT_PENDING');
   // O CNPJ do tomador declarado no email deve corresponder ao padrão validado.
   const patternSheet = ss.getSheetByName('Padrões de Emissão');
-  const patterns = patternSheet ? patternSheet.getDataRange().getValues().slice(1).filter(r => String(r[0] || '') === 'CISURG_PLANTAO_PRESENCIAL' && String(r[15] || '').toUpperCase() === 'VALIDADO') : [];
+  const patternRows = patternSheet ? patternSheet.getDataRange().getValues() : [];
+  const patternHeaders = patternRows[0] || [];
+  const idColumn = patternHeaders.indexOf('ID Padrão');
+  const cnpjColumn = patternHeaders.indexOf('CNPJ Tomador');
+  const statusColumn = patternHeaders.indexOf('Status');
+  if (idColumn < 0 || cnpjColumn < 0 || statusColumn < 0 || new Set([idColumn, cnpjColumn, statusColumn]).size !== 3 ||
+      ['ID Padrão','CNPJ Tomador','Status'].some(h => patternHeaders.filter(x => x === h).length !== 1)) return review('CISURG_PATTERN_SCHEMA_INVALID');
+  const patterns = patternRows.slice(1).filter(r => String(r[idColumn] || '') === 'CISURG_PLANTAO_PRESENCIAL' && /^VALIDADO(?:_|$)/.test(String(r[statusColumn] || '').toUpperCase()));
   const body = String(message.getPlainBody() || '');
   const cnpjs = body.match(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g) || [];
   const uniqueCnpjs = [...new Set(cnpjs.map(v => v.replace(/\D/g, '')))];
-  const expectedCnpj = patterns.length === 1 ? String(patterns[0][3] || '').replace(/\D/g, '') : '';
+  const expectedCnpj = patterns.length === 1 ? String(patterns[0][cnpjColumn] || '').replace(/\D/g, '') : '';
   if (expectedCnpj.length !== 14 || uniqueCnpjs.length !== 1 || uniqueCnpjs[0] !== expectedCnpj) return review('CISURG_TOMADOR_NOT_CONFIRMED');
   let rowInfo = existing[0];
   if (!rowInfo) {
