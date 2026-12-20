@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
+    inputs:
+      cas_probe:
+        description: 'Validar permissão de comparação sem alterar células'
+        type: boolean
+        required: false
+        default: false
 concurrency:
   group: nfse-production-mutation
   cancel-in-progress: false
@@ -18,6 +24,15 @@ jobs:
         with:
           node-version: '20'
       - run: node --test scripts/ipatinga-nfse/tests/test-pending-check.cjs
+      - name: Validar comparação de status sem alteração
+        if: ${{ inputs.cas_probe }}
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          NFE_SPREADSHEET_ID: ${{ vars.NFE_SPREADSHEET_ID || '1-qnJjv0YuZkrAHnfiyJuyKiU3lR3VzFl76nNQ1DCHWo' }}
+        run: |
+          cd scripts/ipatinga-nfse
+          npm ci --ignore-scripts --no-audit --no-fund
+          node national-cas-probe.js
       - id: pending
         env:
           PENDING_CHECK_MODE: national
